@@ -1,7 +1,7 @@
 /**
- * Polyglot6 — Applicazione Principale (Fase 1 Core)
- * Coordina calendario settimanale, modalità di studio, teoria AI, quiz SRS locale,
- * UI RTL/Niqqud (HE), Furigana <ruby> (JP), TTS Web Speech API e sync GitHub Gist.
+ * Polyglot6 — Applicazione Principale (Fase 1 Core + Fase 2 Input & Speaking)
+ * Mantiene intatti polyglot6_db.json, srs.js, api.js e sync.js.
+ * Aggiunge: WanaKana (JP), Tastiera virtuale ebraica RTL (HE), TTS 1.0x/0.75x e STT con accuratezza.
  */
 
 import {
@@ -42,6 +42,26 @@ import {
   importDBFromFile
 } from './sync.js';
 
+import {
+  isWanaKanaLoaded,
+  syncWanaKanaBinding,
+  renderHebrewKeyboardHtml,
+  configureHebrewInputMode,
+  applyHebrewKeyToInput
+} from './input.js';
+
+import {
+  SPEECH_LANG_MAP,
+  loadTtsRate,
+  saveTtsRate,
+  isTtsSupported,
+  detectVoicesByLang,
+  speakText as ttsSpeakText,
+  isSpeechRecognitionSupported,
+  startSpeechRecognition,
+  stopSpeechRecognition
+} from './speech.js';
+
 // ============================================================================
 // STATO GLOBALE APPLICAZIONE
 // ============================================================================
@@ -54,8 +74,21 @@ const state = {
   selectedDayOfWeek: new Date().getDay(),
   studyMode: 'standard', // 'lampo' | 'standard' | 'deep'
   deepTab: 'dialogue', // 'dialogue' | 'speaking'
-  showFurigana: true,
+  showFurigana: true, // Toggle globale Furigana (<ruby>) per lezioni e quiz
   showNiqqud: true,
+  // Stato Fase 2 — Input & Speaking (solo UI, non altera polyglot6_db.json)
+  wanakanaEnabled: true,
+  heKeyboardOpen: false,
+  jpPracticeDraft: '',
+  hePracticeDraft: '',
+  ttsRate: loadTtsRate(), // 1.0 | 0.75
+  voicesLoaded: false,
+  availableVoices: {},
+  sttSupported: isSpeechRecognitionSupported(),
+  sttListeningKey: null,
+  sttResults: {}, // { [key]: { transcript, accuracy, tier, label, error? } }
+  speakingDrillIdx: 0,
+  // Teoria, Dialogo, Quiz, Sync
   theoryLoading: false,
   theoryError: null,
   dialogueCache: {},
@@ -63,9 +96,8 @@ const state = {
   dialogueError: null,
   dialogueShowModel: false,
   quizSession: null,
-  syncState: 'idle', // 'idle' | 'syncing' | 'synced' | 'queued' | 'error'
-  syncMessage: 'Solo locale',
-  availableVoices: {} // { de: SpeechSynthesisVoice|null, ... }
+  syncState: 'idle',
+  syncMessage: 'Solo locale'
 };
 
 // ============================================================================
@@ -73,6 +105,7 @@ const state = {
 // ============================================================================
 
 const dom = {
+  ttsRateToggle: document.getElementById('tts-rate-toggle'),
   syncBtn: document.getElementById('btn-sync-status'),
   syncDot: document.getElementById('sync-dot'),
   syncLabel: document.getElementById('sync-label'),
@@ -114,7 +147,7 @@ const dom = {
 };
 
 // ============================================================================
-// UTILITY: TOAST, TTS (WEB SPEECH API), FORMATTING SCRIPT (RUBY / RTL NIQQUD)
+// UTILITY: TOAST, TTS (1.0x/0.75x), STT (PARLA + ACCURATEZZA), SCRIPT HELPERS
 // ============================================================================
 
 function showToast(message, type = 'info') {
@@ -129,65 +162,47 @@ function showToast(message, type = 'info') {
   }, 3400);
 }
 
-function detectAvailableVoices() {
-  const map = {};
-  for (const code of LANGUAGE_ORDER) {
-    map[code] = null;
+function refreshVoices() {
+  state.availableVoices = detectVoicesByLang();
+  if (isTtsSupported()) {
+    const rawVoices = window.speechSynthesis.getVoices() || [];
+    state.voicesLoaded = rawVoices.length > 0;
+  } else {
+    state.voicesLoaded = false;
   }
-
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    state.availableVoices = map;
-    return;
-  }
-
-  const voices = window.speechSynthesis.getVoices() || [];
-  if (voices.length === 0) {
-    state.availableVoices = map;
-    return;
-  }
-
-  for (const code of LANGUAGE_ORDER) {
-    const target = LANGUAGES[code].speechLang.toLowerCase();
-    const prefix = target.split('-')[0];
-    // Preferenza: match esatto, poi prefisso lingua (es. he / iw per ebraico)
-    const altPrefix = code === 'he' ? 'iw' : null;
-    const found =
-      voices.find((v) => v.lang.toLowerCase() === target) ||
-      voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) ||
-      (altPrefix ? voices.find((v) => v.lang.toLowerCase().startsWith(altPrefix)) : null) ||
-      null;
-    map[code] = found;
-  }
-
-  state.availableVoices = map;
 }
 
-function hasVoiceFor(langCode) {
-  return Boolean(state.availableVoices[langCode]);
+function isVoiceAvailableFor(langCode) {
+  if (!isTtsSupported()) return false;
+  // Se l'elenco voci è stato caricato dal browser e manca la lingua, disabilita in modo pulito
+  if (state.voicesLoaded) {
+    return Boolean(state.availableVoices[langCode]);
+  }
+  return true;
 }
 
 function speakText(rawText, langCode) {
-  const voice = state.availableVoices[langCode];
-  if (!voice || !('speechSynthesis' in window)) return;
-  try {
-    window.speechSynthesis.cancel();
-    const clean = stripRubyMarkup(rawText);
-    const utter = new SpeechSynthesisUtterance(clean);
-    utter.voice = voice;
-    utter.lang = voice.lang || LANGUAGES[langCode].speechLang;
-    utter.rate = langCode === 'ja' || langCode === 'he' ? 0.9 : 0.96;
-    window.speechSynthesis.speak(utter);
-  } catch (err) {
-    console.warn('TTS non disponibile:', err);
-  }
+  if (!isVoiceAvailableFor(langCode)) return;
+  ttsSpeakText(rawText, langCode, state.availableVoices, state.ttsRate);
+}
+
+function renderTtsRateControl() {
+  if (!dom.ttsRateToggle) return;
+  dom.ttsRateToggle.querySelectorAll('[data-tts-rate]').forEach((btn) => {
+    const active = Number(btn.dataset.ttsRate) === state.ttsRate;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
 }
 
 function renderTtsButtonHtml(text, langCode) {
-  const available = hasVoiceFor(langCode);
+  const bcp47 = SPEECH_LANG_MAP[langCode] || LANGUAGES[langCode]?.speechLang || 'en-US';
+  const available = isVoiceAvailableFor(langCode);
   const safeText = escapeHtml(stripRubyMarkup(text));
+  const speedLabel = state.ttsRate === 0.75 ? '0.75x' : '1.0x';
   const title = available
-    ? `Ascolta pronuncia (${LANGUAGES[langCode].speechLang})`
-    : `Voce ${LANGUAGES[langCode].speechLang} non disponibile sul dispositivo`;
+    ? `Ascolta pronuncia (${bcp47} · ${speedLabel})`
+    : `Voce ${bcp47} non disponibile sul dispositivo`;
   return `
     <button
       type="button"
@@ -209,6 +224,129 @@ function renderTtsButtonHtml(text, langCode) {
 }
 
 /**
+ * Pulsante microfono ("Parla") per modalità Standard e Deep con fallback sicuro
+ * se SpeechRecognition non è supportato dal browser.
+ */
+function renderMicButtonHtml(expectedText, langCode, sttKey, showUnsupportedNotice = false) {
+  const isListening = state.sttListeningKey === sttKey;
+  const safeExpected = escapeHtml(stripRubyMarkup(expectedText));
+
+  if (!state.sttSupported) {
+    return `
+      <button
+        type="button"
+        class="mic-btn"
+        disabled
+        title="Riconoscimento vocale non supportato da questo browser"
+        aria-label="Microfono non supportato su questo browser"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="1" y1="1" x2="23" y2="23"></line>
+          <path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"></path>
+          <path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"></path>
+          <line x1="12" y1="19" x2="12" y2="23"></line>
+          <line x1="8" y1="23" x2="16" y2="23"></line>
+        </svg>
+        <span>Parla</span>
+      </button>
+      ${showUnsupportedNotice ? '<span class="stt-unsupported-note">Microfono non supportato su questo browser</span>' : ''}
+    `;
+  }
+
+  return `
+    <button
+      type="button"
+      class="mic-btn ${isListening ? 'is-listening' : ''}"
+      data-action="stt-listen"
+      data-lang="${langCode}"
+      data-expected="${safeExpected}"
+      data-stt-key="${escapeHtml(sttKey)}"
+      title="${isListening ? 'Ferma ascolto' : `Ripeti ad alta voce (${SPEECH_LANG_MAP[langCode] || langCode})`}"
+      aria-pressed="${isListening ? 'true' : 'false'}"
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+        <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+        <line x1="12" y1="19" x2="12" y2="23"></line>
+        <line x1="8" y1="23" x2="16" y2="23"></line>
+      </svg>
+      <span>${isListening ? 'Ascolto…' : 'Parla'}</span>
+    </button>
+  `;
+}
+
+function renderSpeechFeedbackHtml(sttKey, langCode) {
+  const res = state.sttResults[sttKey];
+  if (!res) return '';
+
+  if (res.error) {
+    return `
+      <div class="speech-result-box tone-danger" role="status">
+        <div class="speech-result-head">
+          <span>${escapeHtml(res.error)}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="speech-result-box tone-${res.tier}" role="status">
+      <div class="speech-result-head">
+        <span>${escapeHtml(res.label)}</span>
+        <span class="speech-accuracy-pill">Accuratezza: ${res.accuracy}%</span>
+      </div>
+      <div class="speech-transcript">
+        Rilevato: <strong ${langCode === 'he' ? 'dir="rtl" class="script-he"' : langCode === 'ja' ? 'class="script-ja"' : ''}>${escapeHtml(res.transcript)}</strong>
+      </div>
+    </div>
+  `;
+}
+
+function handleStartStt({ langCode, expectedText, sttKey }) {
+  if (!state.sttSupported) {
+    showToast('Riconoscimento vocale non supportato su questo browser.', 'error');
+    return;
+  }
+
+  // Se stava già ascoltando sullo stesso bottone, ferma
+  if (state.sttListeningKey === sttKey) {
+    stopSpeechRecognition();
+    state.sttListeningKey = null;
+    renderSpeechAffectedPanels();
+    return;
+  }
+
+  state.sttListeningKey = sttKey;
+  delete state.sttResults[sttKey];
+  renderSpeechAffectedPanels();
+
+  startSpeechRecognition({
+    langCode,
+    expectedText,
+    onResult: (evaluation) => {
+      state.sttResults[sttKey] = evaluation;
+      renderSpeechAffectedPanels();
+    },
+    onError: (msg) => {
+      state.sttResults[sttKey] = { error: msg };
+      renderSpeechAffectedPanels();
+    },
+    onEnd: () => {
+      if (state.sttListeningKey === sttKey) {
+        state.sttListeningKey = null;
+      }
+      renderSpeechAffectedPanels();
+    }
+  });
+}
+
+function renderSpeechAffectedPanels() {
+  renderTheoryPanel();
+  renderQuizPanel();
+  renderDeepPanel();
+}
+
+/**
  * Formatta un testo nella lingua target rispettando:
  * - Giapponese: <ruby> per Furigana + classe hide-furigana se aidsOff
  * - Ebraico: dir="rtl" + rimozione Niqqud se aidsOff
@@ -227,12 +365,26 @@ function renderTargetTextHtml(annotatedText, plainText, langCode, showAids = tru
   return `<span class="${extraClass}" lang="${langCode}">${escapeHtml(plainText || source)}</span>`;
 }
 
+/**
+ * Collega WanaKana (JP) e configura inputmode RTL (HE) su tutti gli input attivi
+ * appena renderizzati nel DOM.
+ */
+function bindPhase2Inputs() {
+  document.querySelectorAll('[data-wanakana-input]').forEach((inputEl) => {
+    syncWanaKanaBinding(inputEl, state.wanakanaEnabled);
+  });
+
+  document.querySelectorAll('[data-he-input]').forEach((inputEl) => {
+    configureHebrewInputMode(inputEl, state.heKeyboardOpen);
+  });
+}
+
 function getSelectedScheduleEntry() {
   return WEEK_SCHEDULE.find((s) => s.dayOfWeek === state.selectedDayOfWeek) || WEEK_SCHEDULE[0];
 }
 
 function getSelectedLangCode() {
-  return getSelectedScheduleEntry().langCode; // null se Domenica Buffer
+  return getSelectedScheduleEntry().langCode;
 }
 
 function applyThemeAccent() {
@@ -328,7 +480,7 @@ async function runPushSync(silentIfUnconfigured = true) {
 }
 
 function ensureAllPhase0Daily() {
-  let introMessages = [];
+  const introMessages = [];
   for (const code of ['ja', 'he']) {
     const res = ensurePhase0DailyIntro(state.db, code, state.todayISO);
     if (res.introduced.length > 0) {
@@ -453,7 +605,6 @@ function renderHero() {
     `;
   }
 
-  // Aggiorna selettore modalità
   dom.modeSegmented.querySelectorAll('.mode-btn').forEach((btn) => {
     const active = btn.dataset.mode === state.studyMode;
     btn.classList.toggle('is-active', active);
@@ -462,14 +613,14 @@ function renderHero() {
 
   const hints = {
     lampo: 'Solo Quiz SRS prioritario (max 2 item/lingua attiva). Zero chiamate API.',
-    standard: '1 modulo teoria atomica del giorno + Quiz SRS (max 5 item/lingua, raggruppati).',
-    deep: 'Standard + blocco extra contestuale (Mini-dialogo AI o Speaking Fase 2).'
+    standard: '1 modulo teoria atomica + Quiz SRS raggruppati + ascolto/pronuncia.',
+    deep: 'Standard + Mini-dialogo AI o sessione Speaking & Pronuncia.'
   };
   dom.modeHint.textContent = hints[state.studyMode];
 }
 
 // ============================================================================
-// RENDER: PANNELLO TEORIA DEL GIORNO
+// RENDER: PANNELLO TEORIA DEL GIORNO (+ PALESTRA INPUT JP / HE FASE 2)
 // ============================================================================
 
 function renderPhase0Banner(langCode, langState) {
@@ -511,22 +662,100 @@ function renderPhase0Banner(langCode, langState) {
   `;
 }
 
+/**
+ * Palestra di scrittura rapida per Giapponese (WanaKana) ed Ebraico (Tastiera RTL),
+ * così sono utilizzabili subito anche durante Fase 0 / Livello 1 oltre che nei quiz Tier 3-4.
+ */
+function renderScriptPracticeBox(langCode) {
+  if (langCode === 'ja') {
+    const wkReady = isWanaKanaLoaded();
+    return `
+      <div class="script-practice-box">
+        <div class="script-practice-head">
+          <span class="script-practice-title">Pratica scrittura Kana (Romaji → Hiragana/Katakana)</span>
+          <button
+            type="button"
+            class="chip-btn ${state.wanakanaEnabled ? 'is-active' : ''}"
+            id="btn-toggle-wanakana-theory"
+            data-action="toggle-wanakana"
+            ${wkReady ? '' : 'title="WanaKana non caricato (offline senza cache)"'}
+          >
+            WanaKana: ${state.wanakanaEnabled ? 'ON' : 'OFF'}
+          </button>
+        </div>
+        <div class="input-with-tool">
+          <input
+            type="text"
+            id="jp-practice-input"
+            class="prod-input script-ja"
+            data-wanakana-input="true"
+            data-draft-key="jpPracticeDraft"
+            value="${escapeHtml(state.jpPracticeDraft)}"
+            placeholder="${state.wanakanaEnabled ? 'Digita in romaji (es. nihongo / KATAKANA)…' : 'WanaKana disattivo — scrittura libera…'}"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          />
+          ${renderTtsButtonHtml(state.jpPracticeDraft || 'にほんご', 'ja')}
+        </div>
+      </div>
+    `;
+  }
+
+  if (langCode === 'he') {
+    return `
+      <div class="script-practice-box">
+        <div class="script-practice-head">
+          <span class="script-practice-title">Pratica scrittura Ebraico (RTL)</span>
+          <button
+            type="button"
+            class="chip-btn ${state.heKeyboardOpen ? 'is-active' : ''}"
+            id="btn-toggle-he-kb-theory"
+            data-action="toggle-he-keyboard"
+            aria-expanded="${state.heKeyboardOpen ? 'true' : 'false'}"
+          >
+            Tastiera עברית
+          </button>
+        </div>
+        <div class="input-with-tool">
+          <input
+            type="text"
+            id="he-practice-input"
+            class="prod-input script-he"
+            dir="rtl"
+            lang="he"
+            data-he-input="true"
+            data-draft-key="hePracticeDraft"
+            value="${escapeHtml(state.hePracticeDraft)}"
+            placeholder="כתוב בעברית…"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          />
+        </div>
+        ${state.heKeyboardOpen ? renderHebrewKeyboardHtml('he-practice-input') : ''}
+      </div>
+    `;
+  }
+
+  return '';
+}
+
 function renderTheoryPanel() {
   const slot = getSelectedScheduleEntry();
   const langCode = slot.langCode;
 
-  // Controlli header (toggle Furigana/Niqqud + Rigenera)
   const controls = [];
 
   if (langCode === 'ja') {
     controls.push(`
-      <button type="button" class="chip-btn ${state.showFurigana ? 'is-active' : ''}" data-action="toggle-furigana">
+      <button type="button" id="btn-global-furigana" class="chip-btn ${state.showFurigana ? 'is-active' : ''}" data-action="toggle-furigana" title="Mostra/nascondi Furigana nelle lezioni e nei quiz">
         Furigana: ${state.showFurigana ? 'ON' : 'OFF'}
       </button>
     `);
   } else if (langCode === 'he') {
     controls.push(`
-      <button type="button" class="chip-btn ${state.showNiqqud ? 'is-active' : ''}" data-action="toggle-niqqud">
+      <button type="button" id="btn-global-niqqud" class="chip-btn ${state.showNiqqud ? 'is-active' : ''}" data-action="toggle-niqqud">
         Niqqud: ${state.showNiqqud ? 'ON' : 'OFF'}
       </button>
     `);
@@ -558,7 +787,10 @@ function renderTheoryPanel() {
             <div class="vocab-row">
               <div class="vocab-row-top">
                 <span class="vocab-l2">${renderTargetTextHtml(e.prompt_l2, e.prompt_l2, e.langCode, true)}</span>
-                <span class="tier-badge">${LANGUAGES[e.langCode].short}</span>
+                <div class="speech-actions">
+                  ${renderTtsButtonHtml(e.prompt_l2, e.langCode)}
+                  <span class="tier-badge">${LANGUAGES[e.langCode].short}</span>
+                </div>
               </div>
               <span class="vocab-it">${escapeHtml(e.prompt_it)}</span>
               <span class="vocab-phonetic">Concetto: ${escapeHtml(e.concept_tag)}</span>
@@ -574,6 +806,7 @@ function renderTheoryPanel() {
   const langState = state.db.languages[langCode];
   const cachedLesson = langState.daily_cache?.[state.todayISO] || null;
   const gate = getMasteryGateStatus(langState.profile.mastery_score ?? 85);
+  const allowStt = state.studyMode === 'standard' || state.studyMode === 'deep';
 
   dom.theorySubtitle.textContent = `${meta.name} · ${state.todayISO} · ${cachedLesson ? 'In cache locale' : '1 chiamata API/giorno'}`;
 
@@ -582,6 +815,7 @@ function renderTheoryPanel() {
     dom.theoryControls.innerHTML = controls.join('');
     dom.theoryBody.innerHTML = `
       ${renderPhase0Banner(langCode, langState)}
+      ${renderScriptPracticeBox(langCode)}
       <div class="empty-state">
         <h3>Modalità Lampo attiva (5 min)</h3>
         <p>Per massimizzare la velocità, la modalità Lampo disattiva la generazione AI e concentra tutto sul Quiz SRS urgente (max 2 item per lingua attiva).</p>
@@ -592,6 +826,7 @@ function renderTheoryPanel() {
         </div>
       </div>
     `;
+    bindPhase2Inputs();
     return;
   }
 
@@ -619,7 +854,6 @@ function renderTheoryPanel() {
   }
   dom.theoryControls.innerHTML = controls.join('');
 
-  // Errore API con pulsante Rigenera esplicito
   const errorBanner = state.theoryError
     ? `
       <div class="error-box" role="alert" style="margin-bottom:14px;">
@@ -640,6 +874,7 @@ function renderTheoryPanel() {
 
     dom.theoryBody.innerHTML = `
       ${renderPhase0Banner(langCode, langState)}
+      ${renderScriptPracticeBox(langCode)}
       ${errorBanner}
       <div class="empty-state">
         <h3>${gate.mode === 'remediation' ? 'Lezione di Recupero consigliata' : `Modulo atomico di oggi — ${meta.name}`}</h3>
@@ -657,6 +892,7 @@ function renderTheoryPanel() {
         </div>
       </div>
     `;
+    bindPhase2Inputs();
     return;
   }
 
@@ -672,6 +908,7 @@ function renderTheoryPanel() {
 
   dom.theoryBody.innerHTML = `
     ${renderPhase0Banner(langCode, langState)}
+    ${renderScriptPracticeBox(langCode)}
     ${errorBanner}
     <div class="lesson-header-row">
       <h3 class="lesson-topic">${escapeHtml(cachedLesson.topic_title)}</h3>
@@ -687,19 +924,26 @@ function renderTheoryPanel() {
 
     <h4 class="section-label">Esempi in contesto (Curricolo a Spirale)</h4>
     <div class="example-list">
-      ${(cachedLesson.examples || []).map((ex) => `
-        <div class="example-item">
-          <div class="example-top">
-            <div class="example-l2">
-              ${renderTargetTextHtml(ex.l2_annotated || ex.l2, ex.l2, langCode, showAids)}
+      ${(cachedLesson.examples || []).map((ex, idx) => {
+        const sttKey = `theory_${langCode}_ex_${idx}`;
+        return `
+          <div class="example-item">
+            <div class="example-top">
+              <div class="example-l2">
+                ${renderTargetTextHtml(ex.l2_annotated || ex.l2, ex.l2, langCode, showAids)}
+              </div>
+              <div class="speech-actions">
+                ${renderTtsButtonHtml(ex.l2, langCode)}
+                ${allowStt ? renderMicButtonHtml(ex.l2, langCode, sttKey, idx === 0 && !state.sttSupported) : ''}
+              </div>
             </div>
-            ${renderTtsButtonHtml(ex.l2, langCode)}
+            <div class="example-phonetic">${escapeHtml(ex.phonetic || '')}</div>
+            <div class="example-it">${escapeHtml(ex.it || '')}</div>
+            ${ex.note ? `<div class="example-note">${escapeHtml(ex.note)}</div>` : ''}
+            ${allowStt ? renderSpeechFeedbackHtml(sttKey, langCode) : ''}
           </div>
-          <div class="example-phonetic">${escapeHtml(ex.phonetic || '')}</div>
-          <div class="example-it">${escapeHtml(ex.it || '')}</div>
-          ${ex.note ? `<div class="example-note">${escapeHtml(ex.note)}</div>` : ''}
-        </div>
-      `).join('')}
+        `;
+      }).join('')}
     </div>
 
     <h4 class="section-label">Item salvati nel DB SRS (${(cachedLesson.vocab_items || []).length} vocaboli + 1 regola)</h4>
@@ -716,10 +960,11 @@ function renderTheoryPanel() {
       `).join('')}
     </div>
   `;
+  bindPhase2Inputs();
 }
 
 // ============================================================================
-// RENDER: PANNELLO QUIZ SRS LOCALE (100% OFFLINE, RAGGRUPPATO PER LINGUA)
+// RENDER: PANNELLO QUIZ SRS LOCALE (100% OFFLINE + FASE 2 INPUT & SPEAKING)
 // ============================================================================
 
 function predictNextIntervalLabel(item, quality) {
@@ -737,7 +982,6 @@ function renderQuizPanel() {
   const slot = getSelectedScheduleEntry();
   const focusLang = slot.langCode;
 
-  // Se sessione quiz attiva -> mostra lo stage della carta
   if (state.quizSession) {
     renderActiveQuizStage();
     return;
@@ -811,7 +1055,6 @@ function renderActiveQuizStage() {
   const session = state.quizSession;
   if (!session) return;
 
-  // Sessione completata?
   if (session.finished) {
     dom.quizControls.innerHTML = '';
     const acc = session.reviewedCount > 0 ? Math.round((session.correctCount / session.reviewedCount) * 100) : 100;
@@ -839,16 +1082,33 @@ function renderActiveQuizStage() {
   const langState = state.db.languages[langCode];
   const tier = item.difficulty_tier || 1;
   const tierMeta = TIER_INFO[tier] || TIER_INFO[1];
+  const allowStt = state.studyMode === 'standard' || state.studyMode === 'deep';
+  const cardSttKey = `quiz_${langCode}_${item.id}`;
 
-  // Regole aiuti visivi per livello di difficoltà:
-  // Tier 1: ON | Tier 2: OFF di default + toggle su richiesta | Tier 3 & 4: OFF
-  const showVisualAids = tier === 1 ? true : tier === 2 ? Boolean(session.showTier2Aid) : false;
+  // Regole aiuti visivi:
+  // Per JP, il toggle globale state.showFurigana controlla Furigana sia nelle lezioni che nei quiz.
+  // Per HE, Tier 1 usa Niqqud ON, Tier 2 su toggle, Tier 3-4 OFF.
+  const showVisualAids =
+    langCode === 'ja'
+      ? tier <= 2 && state.showFurigana && (tier === 1 || Boolean(session.showTier2Aid))
+      : tier === 1
+        ? true
+        : tier === 2
+          ? Boolean(session.showTier2Aid)
+          : false;
   const canToggleAids = tier === 2 && (langCode === 'ja' || langCode === 'he');
   const aidLabel = langCode === 'ja' ? 'Furigana' : 'Niqqud';
 
-  dom.quizControls.innerHTML = `
-    <button type="button" class="btn-ghost btn-sm" data-action="close-quiz">Esci</button>
-  `;
+  const quizHeaderControls = [];
+  if (langCode === 'ja') {
+    quizHeaderControls.push(`
+      <button type="button" class="chip-btn ${state.showFurigana ? 'is-active' : ''}" data-action="toggle-furigana" title="Toggle globale Furigana">
+        Furigana: ${state.showFurigana ? 'ON' : 'OFF'}
+      </button>
+    `);
+  }
+  quizHeaderControls.push('<button type="button" class="btn-ghost btn-sm" data-action="close-quiz">Esci</button>');
+  dom.quizControls.innerHTML = quizHeaderControls.join('');
 
   const typeLabels = {
     vocab: 'Vocabolo',
@@ -859,18 +1119,80 @@ function renderActiveQuizStage() {
   let promptAreaHtml = '';
   let interactionHtml = '';
 
+  const buildProductionInputHtml = (formAction, placeholderText, submitLabel) => {
+    const isJa = langCode === 'ja';
+    const isHe = langCode === 'he';
+    const draftVal = escapeHtml(session.prodDraft || '');
+
+    const inlineToolBtn = isJa
+      ? `
+        <button
+          type="button"
+          class="input-tool-btn ${state.wanakanaEnabled ? 'is-active' : ''}"
+          id="btn-toggle-wanakana-quiz"
+          data-action="toggle-wanakana"
+          title="Attiva o disattiva conversione live Romaji → Kana"
+        >
+          WanaKana: ${state.wanakanaEnabled ? 'ON' : 'OFF'}
+        </button>
+      `
+      : isHe
+        ? `
+          <button
+            type="button"
+            class="input-tool-btn ${state.heKeyboardOpen ? 'is-active' : ''}"
+            id="btn-toggle-he-kb-quiz"
+            data-action="toggle-he-keyboard"
+            aria-expanded="${state.heKeyboardOpen ? 'true' : 'false'}"
+          >
+            Tastiera עברית
+          </button>
+        `
+        : '';
+
+    return `
+      <form class="prod-form" data-action="${formAction}">
+        <div class="input-with-tool">
+          <input
+            type="text"
+            id="quiz-prod-input"
+            class="prod-input ${isHe ? 'script-he' : isJa ? 'script-ja' : ''}"
+            ${isHe ? 'dir="rtl" lang="he" data-he-input="true"' : ''}
+            ${isJa ? 'data-wanakana-input="true"' : ''}
+            data-draft-key="quizProdDraft"
+            value="${draftVal}"
+            placeholder="${escapeHtml(placeholderText)}"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          />
+          ${inlineToolBtn}
+        </div>
+        ${isHe && state.heKeyboardOpen ? renderHebrewKeyboardHtml('quiz-prod-input') : ''}
+        <div class="queue-actions">
+          <button type="submit" class="btn-primary">${escapeHtml(submitLabel)}</button>
+          ${formAction === 'submit-production' ? '<button type="button" class="btn-ghost" data-action="reveal-answer">Mostra soluzione</button>' : ''}
+        </div>
+      </form>
+    `;
+  };
+
   if (tier === 1) {
-    // LIVELLO 1: Scelta Multipla (aiuti ON)
+    // LIVELLO 1: Scelta Multipla
     if (!session.currentOptions) {
       session.currentOptions = buildMultipleChoiceOptions(langState, item, langCode);
     }
     promptAreaHtml = `
       <div class="quiz-prompt-box">
         <div class="quiz-prompt-main">
-          ${renderTargetTextHtml(item.prompt_l2_annotated || item.prompt_l2, item.prompt_l2, langCode, true)}
+          ${renderTargetTextHtml(item.prompt_l2_annotated || item.prompt_l2, item.prompt_l2, langCode, showVisualAids)}
         </div>
         ${item.phonetic ? `<div class="quiz-prompt-phonetic">${escapeHtml(item.phonetic)}</div>` : ''}
-        ${renderTtsButtonHtml(item.prompt_l2, langCode)}
+        <div class="speech-actions" style="justify-content:center;margin-top:4px;">
+          ${renderTtsButtonHtml(item.prompt_l2, langCode)}
+          ${allowStt ? renderMicButtonHtml(item.prompt_l2, langCode, cardSttKey, !state.sttSupported) : ''}
+        </div>
+        ${allowStt ? renderSpeechFeedbackHtml(cardSttKey, langCode) : ''}
       </div>
     `;
 
@@ -897,21 +1219,23 @@ function renderActiveQuizStage() {
       </div>
     `;
   } else if (tier === 2) {
-    // LIVELLO 2: Traduzione passiva L2 → IT (aiuti visivi su richiesta)
+    // LIVELLO 2: Traduzione passiva L2 → IT
     promptAreaHtml = `
       <div class="quiz-prompt-box">
         <div class="quiz-prompt-main">
           ${renderTargetTextHtml(item.prompt_l2_annotated || item.prompt_l2, item.prompt_l2, langCode, showVisualAids)}
         </div>
         ${item.phonetic ? `<div class="quiz-prompt-phonetic">${escapeHtml(item.phonetic)}</div>` : ''}
-        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px;">
+        <div class="speech-actions" style="justify-content:center;margin-top:4px;">
           ${renderTtsButtonHtml(item.prompt_l2, langCode)}
+          ${allowStt ? renderMicButtonHtml(item.prompt_l2, langCode, cardSttKey, !state.sttSupported) : ''}
           ${canToggleAids ? `
             <button type="button" class="chip-btn ${showVisualAids ? 'is-active' : ''}" data-action="toggle-tier2-aid">
               ${showVisualAids ? `Nascondi ${aidLabel}` : `Mostra ${aidLabel}`}
             </button>
           ` : ''}
         </div>
+        ${allowStt ? renderSpeechFeedbackHtml(cardSttKey, langCode) : ''}
       </div>
     `;
 
@@ -923,45 +1247,28 @@ function renderActiveQuizStage() {
       `;
     }
   } else if (tier === 3) {
-    // LIVELLO 3: Produzione attiva IT → L2 (aiuti OFF)
+    // LIVELLO 3: Produzione attiva IT → L2 (con WanaKana / Tastiera Ebraica RTL)
     promptAreaHtml = `
       <div class="quiz-prompt-box">
         <span class="quiz-prompt-hint">Traduci / produci in ${meta.name}:</span>
         <div class="quiz-prompt-main">${escapeHtml(item.prompt_it)}</div>
         ${item.hint ? `<div class="quiz-prompt-hint">Indizio: ${escapeHtml(item.hint)}</div>` : ''}
+        <div class="speech-actions" style="justify-content:center;margin-top:4px;">
+          ${renderTtsButtonHtml(item.prompt_l2, langCode)}
+          ${allowStt ? renderMicButtonHtml(item.prompt_l2, langCode, cardSttKey, !state.sttSupported) : ''}
+        </div>
+        ${allowStt ? renderSpeechFeedbackHtml(cardSttKey, langCode) : ''}
       </div>
     `;
 
-    const phase2InputHint =
-      langCode === 'ja'
-        ? `<div class="phase2-placeholder"><span>Conversione live romaji → kana (WanaKana)</span><span class="phase2-tag">Fase 2</span></div>`
-        : langCode === 'he'
-          ? `<div class="phase2-placeholder"><span>Tastiera virtuale ebraica cliccabile (RTL)</span><span class="phase2-tag">Fase 2</span></div>`
-          : '';
-
     if (!session.answered) {
-      interactionHtml = `
-        <form class="prod-form" data-action="submit-production">
-          <input
-            type="text"
-            id="quiz-prod-input"
-            class="prod-input ${langCode === 'he' ? 'script-he' : langCode === 'ja' ? 'script-ja' : ''}"
-            ${langCode === 'he' ? 'dir="rtl"' : ''}
-            placeholder="Scrivi in ${meta.name}…"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-          />
-          ${phase2InputHint}
-          <div class="queue-actions">
-            <button type="submit" class="btn-primary">Verifica risposta</button>
-            <button type="button" class="btn-ghost" data-action="reveal-answer">Mostra soluzione</button>
-          </div>
-        </form>
-      `;
+      const ph = langCode === 'ja' && state.wanakanaEnabled
+        ? 'Digita in romaji → kana automatico…'
+        : `Scrivi in ${meta.name}…`;
+      interactionHtml = buildProductionInputHtml('submit-production', ph, 'Verifica risposta');
     }
   } else {
-    // LIVELLO 4: Frase combinata (vecchia regola + nuovo lessico), aiuti OFF
+    // LIVELLO 4: Frase combinata (vecchia regola + nuovo lessico)
     const combo = buildTier4Combination(langState, item);
     promptAreaHtml = `
       <div class="quiz-prompt-box">
@@ -970,58 +1277,54 @@ function renderActiveQuizStage() {
           ${combo.ruleItem ? `<div><strong>Regola:</strong> ${escapeHtml(combo.ruleItem.prompt_l2)} (${escapeHtml(combo.ruleItem.prompt_it)})</div>` : ''}
           ${combo.vocabItem ? `<div><strong>Lessico:</strong> ${escapeHtml(combo.vocabItem.prompt_it)}</div>` : ''}
         </div>
+        <div class="speech-actions" style="justify-content:center;margin-top:4px;">
+          ${renderTtsButtonHtml(item.example_l2 || item.prompt_l2, langCode)}
+          ${allowStt ? renderMicButtonHtml(item.example_l2 || item.prompt_l2, langCode, cardSttKey, !state.sttSupported) : ''}
+        </div>
+        ${allowStt ? renderSpeechFeedbackHtml(cardSttKey, langCode) : ''}
       </div>
     `;
 
-    const phase2InputHint =
-      langCode === 'ja'
-        ? `<div class="phase2-placeholder"><span>WanaKana romaji → kana</span><span class="phase2-tag">Fase 2</span></div>`
-        : langCode === 'he'
-          ? `<div class="phase2-placeholder"><span>Tastiera virtuale ebraica / tessere parole</span><span class="phase2-tag">Fase 2</span></div>`
-          : '';
-
     if (!session.answered) {
-      interactionHtml = `
-        <form class="prod-form" data-action="submit-tier4">
-          <input
-            type="text"
-            id="quiz-prod-input"
-            class="prod-input ${langCode === 'he' ? 'script-he' : langCode === 'ja' ? 'script-ja' : ''}"
-            ${langCode === 'he' ? 'dir="rtl"' : ''}
-            placeholder="Scrivi la tua frase combinata in ${meta.name}…"
-            autocomplete="off"
-          />
-          ${phase2InputHint}
-          <button type="submit" class="btn-primary">Confronta e autovaluta</button>
-        </form>
-      `;
+      interactionHtml = buildProductionInputHtml(
+        'submit-tier4',
+        `Scrivi la tua frase combinata in ${meta.name}…`,
+        'Confronta e autovaluta'
+      );
     }
   }
 
-  // Area risposta rivelata + 4 pulsanti SM-2
   let answerBlockHtml = '';
   if (session.answered) {
     const feedbackBanner = session.prodFeedback
       ? `<div class="metric-chip tone-${session.prodFeedback.tone}">${escapeHtml(session.prodFeedback.text)}</div>`
       : '';
 
+    const revealAids = langCode === 'ja' ? state.showFurigana : true;
+
     answerBlockHtml = `
       <div class="answer-reveal">
         ${feedbackBanner}
         <div class="answer-main">
           ${tier >= 3
-            ? renderTargetTextHtml(item.prompt_l2_annotated || item.prompt_l2, item.prompt_l2, langCode, true)
+            ? renderTargetTextHtml(item.prompt_l2_annotated || item.prompt_l2, item.prompt_l2, langCode, revealAids)
             : escapeHtml(item.prompt_it)}
         </div>
         ${item.phonetic ? `<div class="quiz-prompt-phonetic">${escapeHtml(item.phonetic)}</div>` : ''}
         ${item.hint ? `<div class="quiz-prompt-hint">${escapeHtml(item.hint)}</div>` : ''}
         ${item.example_l2 ? `
           <div class="answer-example">
-            <div>${renderTargetTextHtml(item.example_l2, item.example_l2, langCode, true)}</div>
+            <div class="example-top">
+              <div>${renderTargetTextHtml(item.example_l2, item.example_l2, langCode, revealAids)}</div>
+              ${renderTtsButtonHtml(item.example_l2, langCode)}
+            </div>
             ${item.example_it ? `<div>${escapeHtml(item.example_it)}</div>` : ''}
           </div>
         ` : ''}
-        <div style="margin-top:4px;">${renderTtsButtonHtml(item.prompt_l2, langCode)}</div>
+        <div class="speech-actions" style="margin-top:4px;">
+          ${renderTtsButtonHtml(item.prompt_l2, langCode)}
+          ${allowStt ? renderMicButtonHtml(item.prompt_l2, langCode, cardSttKey, false) : ''}
+        </div>
       </div>
 
       <div class="rating-grid" aria-label="Valutazione SM-2">
@@ -1065,15 +1368,53 @@ function renderActiveQuizStage() {
     </div>
   `;
 
-  if (!session.answered && tier >= 3) {
+  bindPhase2Inputs();
+
+  if (!session.answered && tier >= 3 && !(langCode === 'he' && state.heKeyboardOpen)) {
     const inp = document.getElementById('quiz-prod-input');
-    if (inp) inp.focus();
+    if (inp) inp.focus({ preventScroll: true });
   }
 }
 
 // ============================================================================
-// RENDER: BLOCCO EXTRA MODALITÀ DEEP (30 MIN)
+// RENDER: BLOCCO EXTRA MODALITÀ DEEP (MINI-DIALOGO + SPEAKING & PRONUNCIA FASE 2)
 // ============================================================================
+
+function getSpeakingDrillPhrases(langCode) {
+  const ls = state.db.languages[langCode];
+  if (!ls) return [];
+  const phrases = [];
+
+  // 1. Esempi della teoria giornaliera in cache
+  const todayLesson = ls.daily_cache?.[state.todayISO];
+  if (todayLesson?.examples) {
+    for (const ex of todayLesson.examples) {
+      phrases.push({
+        annotated: ex.l2_annotated || ex.l2,
+        plain: ex.l2,
+        phonetic: ex.phonetic || '',
+        it: ex.it || '',
+        source: 'Esempio di oggi'
+      });
+    }
+  }
+
+  // 2. Item SRS della lingua (esempi o vocaboli)
+  for (const item of ls.items || []) {
+    if (phrases.length >= 10) break;
+    const text = item.example_l2 || item.prompt_l2;
+    if (!text) continue;
+    phrases.push({
+      annotated: item.example_l2 ? item.example_l2 : (item.prompt_l2_annotated || item.prompt_l2),
+      plain: text,
+      phonetic: item.phonetic || '',
+      it: item.example_it || item.prompt_it || '',
+      source: item.type === 'character' ? 'Fase 0' : 'Item SRS'
+    });
+  }
+
+  return phrases;
+}
 
 function renderDeepPanel() {
   const slot = getSelectedScheduleEntry();
@@ -1091,31 +1432,61 @@ function renderDeepPanel() {
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
   });
 
+  const meta = LANGUAGES[langCode];
+  const showAids = langCode === 'ja' ? state.showFurigana : langCode === 'he' ? state.showNiqqud : true;
+
   if (state.deepTab === 'speaking') {
+    const phrases = getSpeakingDrillPhrases(langCode);
+    if (phrases.length === 0) {
+      dom.deepBody.innerHTML = `
+        <div class="empty-state">
+          <h3>Nessuna frase pronta per lo Speaking</h3>
+          <p>Genera la teoria di oggi o aggiungi item SRS per esercitare la pronuncia in ${meta.name}.</p>
+        </div>
+      `;
+      return;
+    }
+
+    const idx = ((state.speakingDrillIdx % phrases.length) + phrases.length) % phrases.length;
+    const current = phrases[idx];
+    const sttKey = `deep_speak_${langCode}_${idx}`;
+
     dom.deepBody.innerHTML = `
-      <div class="empty-state">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-          <h3>Pratica Speaking Ibrida</h3>
-          <span class="phase2-tag">In arrivo nella Fase 2</span>
+      <div class="speaking-drill-card">
+        <div class="speaking-drill-nav">
+          <span class="tier-badge">${escapeHtml(current.source)} · Frase ${idx + 1}/${phrases.length}</span>
+          <div class="speech-actions">
+            <button type="button" class="btn-ghost btn-sm" data-action="speaking-prev">← Prec.</button>
+            <button type="button" class="btn-ghost btn-sm" data-action="speaking-next">Succ. →</button>
+          </div>
         </div>
-        <p>La registrazione audio e l’analisi della pronuncia verranno attivate nella Fase 2 dopo il test del core. Architettura già predisposta:</p>
-        <div class="context-preview">
-          <span class="metric-chip">1. SpeechRecognition locale (~15% tolleranza)</span>
-          <span class="metric-chip">2. Analizza pronuncia AI (MediaRecorder max 5s → Gemini)</span>
-          <span class="metric-chip">3. Fallback manuale Shadowing + autovalutazione</span>
+
+        <div class="quiz-prompt-box">
+          <div class="quiz-prompt-main">
+            ${renderTargetTextHtml(current.annotated, current.plain, langCode, showAids)}
+          </div>
+          ${current.phonetic ? `<div class="quiz-prompt-phonetic">${escapeHtml(current.phonetic)}</div>` : ''}
+          ${current.it ? `<div class="quiz-prompt-hint">${escapeHtml(current.it)}</div>` : ''}
+
+          <div class="speech-actions" style="justify-content:center;margin-top:8px;">
+            ${renderTtsButtonHtml(current.plain, langCode)}
+            ${renderMicButtonHtml(current.plain, langCode, sttKey, !state.sttSupported)}
+          </div>
+
+          ${renderSpeechFeedbackHtml(sttKey, langCode)}
         </div>
-        <div class="queue-actions">
-          <button type="button" class="btn-secondary" disabled>Avvia riconoscimento locale (Fase 2)</button>
-          <button type="button" class="btn-secondary" disabled>Analizza pronuncia AI · 5s (Fase 2)</button>
-        </div>
+
+        ${!state.sttSupported ? `
+          <p class="panel-subtitle" style="margin:0;">
+            <strong>Modalità Shadowing (fallback):</strong> ascolta la frase a <code>1.0x</code> o <code>0.75x</code> e ripetila ad alta voce confrontandola con la trascrizione fonetica.
+          </p>
+        ` : ''}
       </div>
     `;
     return;
   }
 
-  const meta = LANGUAGES[langCode];
   const cached = state.dialogueCache[langCode];
-  const showAids = langCode === 'ja' ? state.showFurigana : langCode === 'he' ? state.showNiqqud : true;
 
   if (!cached) {
     dom.deepBody.innerHTML = `
@@ -1139,19 +1510,26 @@ function renderDeepPanel() {
       <button type="button" class="chip-btn" data-action="generate-dialogue" ${state.dialogueLoading ? 'disabled' : ''}>Rigenera dialogo</button>
     </div>
     <div class="dialogue-list">
-      ${(cached.turns || []).map((t) => `
-        <div class="dialogue-turn">
-          <div class="example-top">
-            <span class="dialogue-speaker">${escapeHtml(t.speaker)}</span>
-            ${renderTtsButtonHtml(t.l2, langCode)}
+      ${(cached.turns || []).map((t, idx) => {
+        const sttKey = `deep_dlg_${langCode}_${idx}`;
+        return `
+          <div class="dialogue-turn">
+            <div class="example-top">
+              <span class="dialogue-speaker">${escapeHtml(t.speaker)}</span>
+              <div class="speech-actions">
+                ${renderTtsButtonHtml(t.l2, langCode)}
+                ${renderMicButtonHtml(t.l2, langCode, sttKey, false)}
+              </div>
+            </div>
+            <div class="example-l2" style="font-size:16px;">
+              ${renderTargetTextHtml(t.l2_annotated || t.l2, t.l2, langCode, showAids)}
+            </div>
+            <div class="example-phonetic">${escapeHtml(t.phonetic || '')}</div>
+            <div class="example-it">${escapeHtml(t.it || '')}</div>
+            ${renderSpeechFeedbackHtml(sttKey, langCode)}
           </div>
-          <div class="example-l2" style="font-size:16px;">
-            ${renderTargetTextHtml(t.l2_annotated || t.l2, t.l2, langCode, showAids)}
-          </div>
-          <div class="example-phonetic">${escapeHtml(t.phonetic || '')}</div>
-          <div class="example-it">${escapeHtml(t.it || '')}</div>
-        </div>
-      `).join('')}
+        `;
+      }).join('')}
     </div>
     <div class="rule-block" style="margin-bottom:0;">
       <h4>Domanda di comprensione</h4>
@@ -1243,7 +1621,6 @@ async function handleGenerateTheory(force = false) {
     state.theoryLoading = false;
     renderAll();
     showToast(`Teoria salvata in cache · +${addedCount} nuovi item aggiunti al DB SRS.`, 'success');
-    // Push automatico a fine generazione teoria
     runPushSync(true);
   } catch (err) {
     console.error('Errore generazione teoria:', err);
@@ -1290,6 +1667,9 @@ async function handleGenerateDialogue() {
 }
 
 function startQuizSession(scope = 'all', freeReview = false) {
+  stopSpeechRecognition();
+  state.sttListeningKey = null;
+
   const slot = getSelectedScheduleEntry();
   const focusLang = slot.langCode;
 
@@ -1325,6 +1705,7 @@ function startQuizSession(scope = 'all', freeReview = false) {
     answered: false,
     selectedOption: null,
     currentOptions: null,
+    prodDraft: '',
     prodFeedback: null,
     showTier2Aid: false,
     reviewedCount: 0,
@@ -1340,6 +1721,9 @@ function handleRateCurrentCard(quality) {
   const session = state.quizSession;
   if (!session || session.finished) return;
 
+  stopSpeechRecognition();
+  state.sttListeningKey = null;
+
   const group = session.groups[session.groupIdx];
   const item = group.items[session.itemIdx];
   const result = reviewItem(state.db, group.langCode, item.id, quality, state.todayISO);
@@ -1351,10 +1735,10 @@ function handleRateCurrentCard(quality) {
     showToast(`Fase 0 completata per ${LANGUAGES[group.langCode].name}! Grammatica sbloccata.`, 'success');
   }
 
-  // Avanza alla prossima carta dello stesso blocco lingua, poi al blocco successivo
   session.answered = false;
   session.selectedOption = null;
   session.currentOptions = null;
+  session.prodDraft = '';
   session.prodFeedback = null;
   session.showTier2Aid = false;
 
@@ -1365,7 +1749,6 @@ function handleRateCurrentCard(quality) {
     session.itemIdx = 0;
   } else {
     session.finished = true;
-    // Push automatico sul GitHub Gist a fine sessione quiz
     runPushSync(true);
   }
 
@@ -1381,6 +1764,7 @@ function handleRateCurrentCard(quality) {
 
 function renderAll() {
   applyThemeAccent();
+  renderTtsRateControl();
   renderWeekStrip();
   renderHero();
   renderTheoryPanel();
@@ -1389,11 +1773,23 @@ function renderAll() {
 }
 
 function bindEvents() {
+  // Velocità TTS (1.0x / 0.75x)
+  dom.ttsRateToggle?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tts-rate]');
+    if (!btn) return;
+    state.ttsRate = saveTtsRate(Number(btn.dataset.ttsRate));
+    renderTtsRateControl();
+    showToast(`Velocità audio impostata su ${state.ttsRate === 0.75 ? '0.75x (lento)' : '1.0x (normale)'}.`);
+  });
+
   // Calendario settimanale
   dom.weekStrip.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-day]');
     if (!btn) return;
+    stopSpeechRecognition();
+    state.sttListeningKey = null;
     state.selectedDayOfWeek = Number(btn.dataset.day);
+    state.speakingDrillIdx = 0;
     state.theoryError = null;
     state.dialogueError = null;
     renderAll();
@@ -1403,14 +1799,18 @@ function bindEvents() {
   dom.modeSegmented.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-mode]');
     if (!btn) return;
+    stopSpeechRecognition();
+    state.sttListeningKey = null;
     state.studyMode = btn.dataset.mode;
     renderAll();
   });
 
-  // Deep mode tabs
+  // Deep mode tabs & actions
   dom.panelDeep.addEventListener('click', (e) => {
     const tab = e.target.closest('[data-deep-tab]');
     if (tab) {
+      stopSpeechRecognition();
+      state.sttListeningKey = null;
       state.deepTab = tab.dataset.deepTab;
       renderDeepPanel();
       return;
@@ -1423,29 +1823,105 @@ function bindEvents() {
     } else if (action === 'toggle-dialogue-model') {
       state.dialogueShowModel = true;
       renderDeepPanel();
-    } else if (action === 'speak') {
-      speakText(actionEl.dataset.text, actionEl.dataset.lang);
+    } else if (action === 'speaking-prev') {
+      stopSpeechRecognition();
+      state.sttListeningKey = null;
+      state.speakingDrillIdx -= 1;
+      renderDeepPanel();
+    } else if (action === 'speaking-next') {
+      stopSpeechRecognition();
+      state.sttListeningKey = null;
+      state.speakingDrillIdx += 1;
+      renderDeepPanel();
     }
   });
 
-  // Delegazione globale su Teoria & Quiz
+  // Mantieni sincronizzate le bozze di testo digitate (JP / HE / Quiz)
+  document.addEventListener('input', (e) => {
+    const input = e.target;
+    if (!input?.dataset?.draftKey) return;
+    const key = input.dataset.draftKey;
+    if (key === 'jpPracticeDraft') state.jpPracticeDraft = input.value;
+    else if (key === 'hePracticeDraft') state.hePracticeDraft = input.value;
+    else if (key === 'quizProdDraft' && state.quizSession) state.quizSession.prodDraft = input.value;
+  });
+
+  // Tastiera virtuale ebraica: previeni blur su mousedown per mantenere cursore RTL stabile
+  document.addEventListener('mousedown', (e) => {
+    if (e.target.closest('.he-key')) {
+      e.preventDefault();
+    }
+  });
+
+  // Delegazione globale click
   document.addEventListener('click', (e) => {
+    // 1. Tasti della tastiera virtuale ebraica
+    const heKeyBtn = e.target.closest('.he-key');
+    if (heKeyBtn) {
+      const targetId = heKeyBtn.dataset.heTarget;
+      const targetInput = targetId ? document.getElementById(targetId) : null;
+      if (targetInput) {
+        applyHebrewKeyToInput(targetInput, {
+          key: heKeyBtn.dataset.heKey || null,
+          action: heKeyBtn.dataset.heAction || null
+        });
+      }
+      return;
+    }
+
     const el = e.target.closest('[data-action]');
     if (!el) return;
     const action = el.dataset.action;
 
     switch (action) {
-      case 'speak':
-        speakText(el.dataset.text, el.dataset.lang);
+      case 'speak': {
+        // Se si clicca Ascolta nella palestra JP, leggi il valore attuale dell'input se presente
+        const jpInp = document.getElementById('jp-practice-input');
+        const textToSpeak = el.closest('.script-practice-box') && jpInp && jpInp.value.trim()
+          ? jpInp.value.trim()
+          : el.dataset.text;
+        speakText(textToSpeak, el.dataset.lang);
+        break;
+      }
+      case 'stt-listen':
+        handleStartStt({
+          langCode: el.dataset.lang,
+          expectedText: el.dataset.expected,
+          sttKey: el.dataset.sttKey
+        });
+        break;
+      case 'toggle-wanakana': {
+        state.wanakanaEnabled = !state.wanakanaEnabled;
+        // Aggiorna binding in-place su tutti gli input JP attivi senza perdere il testo
+        document.querySelectorAll('[data-wanakana-input]').forEach((inp) => {
+          syncWanaKanaBinding(inp, state.wanakanaEnabled);
+          if (inp.id === 'jp-practice-input') {
+            inp.placeholder = state.wanakanaEnabled
+              ? 'Digita in romaji (es. nihongo / KATAKANA)…'
+              : 'WanaKana disattivo — scrittura libera…';
+          }
+        });
+        document.querySelectorAll('[data-action="toggle-wanakana"]').forEach((btn) => {
+          btn.classList.toggle('is-active', state.wanakanaEnabled);
+          btn.textContent = `WanaKana: ${state.wanakanaEnabled ? 'ON' : 'OFF'}`;
+        });
+        break;
+      }
+      case 'toggle-he-keyboard':
+        state.heKeyboardOpen = !state.heKeyboardOpen;
+        renderTheoryPanel();
+        renderQuizPanel();
         break;
       case 'toggle-furigana':
         state.showFurigana = !state.showFurigana;
         renderTheoryPanel();
+        renderQuizPanel();
         renderDeepPanel();
         break;
       case 'toggle-niqqud':
         state.showNiqqud = !state.showNiqqud;
         renderTheoryPanel();
+        renderQuizPanel();
         renderDeepPanel();
         break;
       case 'intro-phase0-extra': {
@@ -1477,12 +1953,19 @@ function bindEvents() {
         startQuizSession('all', true);
         break;
       case 'close-quiz':
+        stopSpeechRecognition();
+        state.sttListeningKey = null;
         state.quizSession = null;
         renderQuizPanel();
         break;
       case 'toggle-tier2-aid':
         if (state.quizSession) {
           state.quizSession.showTier2Aid = !state.quizSession.showTier2Aid;
+          // Se siamo su JP e l'utente chiede di mostrare i Furigana, abilita anche showFurigana
+          const activeLang = state.quizSession.groups[state.quizSession.groupIdx]?.langCode;
+          if (activeLang === 'ja' && state.quizSession.showTier2Aid) {
+            state.showFurigana = true;
+          }
           renderQuizPanel();
         }
         break;
@@ -1567,7 +2050,6 @@ function bindEvents() {
     }
   });
 
-  // Mostra/Nascondi password nelle impostazioni
   dom.settingsModal.addEventListener('click', (e) => {
     const btn = e.target.closest('.toggle-secret');
     if (!btn) return;
@@ -1578,7 +2060,6 @@ function bindEvents() {
     btn.textContent = hidden ? 'Nascondi' : 'Mostra';
   });
 
-  // Salvataggio impostazioni
   dom.settingsForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     state.settings = saveSettings({
@@ -1589,7 +2070,6 @@ function bindEvents() {
       onboarding_done: true
     });
 
-    // Applica stati active / paused per le 6 lingue
     dom.settingsLangSwitches.querySelectorAll('[data-lang-toggle]').forEach((cb) => {
       const code = cb.dataset.langToggle;
       if (state.db.languages[code]) {
@@ -1608,9 +2088,7 @@ function bindEvents() {
     }
   });
 
-  // Backup manuale & Sync
   dom.manualSyncBtn.addEventListener('click', async () => {
-    // Salva temporaneamente campi PAT/Gist prima di sincronizzare
     state.settings = saveSettings({
       gemini_api_key: dom.inputGeminiKey.value,
       gemini_model: dom.inputGeminiModel.value,
@@ -1642,7 +2120,6 @@ function bindEvents() {
     }
   });
 
-  // Eventi rete Online / Offline
   window.addEventListener('online', () => {
     showToast('Connessione ripristinata.');
     if (hasPendingSync()) {
@@ -1659,43 +2136,67 @@ function bindEvents() {
 }
 
 // ============================================================================
-// BOOTSTRAP PWA
+// BOOTSTRAP PWA (CON AGGIORNAMENTO IMMEDIATO SERVICE WORKER V2)
 // ============================================================================
 
 function registerServiceWorker() {
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-    navigator.serviceWorker.register('./sw.js').catch((err) => {
+  if (!('serviceWorker' in navigator)) return;
+  if (!(location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    return;
+  }
+
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
+  });
+
+  navigator.serviceWorker
+    .register('./sw.js')
+    .then((registration) => {
+      if (registration.waiting) {
+        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+      registration.addEventListener('updatefound', () => {
+        const newWorker = registration.installing;
+        if (!newWorker) return;
+        newWorker.addEventListener('statechange', () => {
+          if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+            newWorker.postMessage({ type: 'SKIP_WAITING' });
+          }
+        });
+      });
+    })
+    .catch((err) => {
       console.warn('Registrazione Service Worker ignorata:', err);
     });
-  }
 }
 
 function init() {
   registerServiceWorker();
 
-  // Rilevamento voci TTS (Web Speech API)
-  detectAvailableVoices();
-  if ('speechSynthesis' in window) {
+  refreshVoices();
+  if (isTtsSupported()) {
     window.speechSynthesis.onvoiceschanged = () => {
-      detectAvailableVoices();
-      renderTheoryPanel();
-      renderQuizPanel();
-      renderDeepPanel();
+      refreshVoices();
+      renderSpeechAffectedPanels();
     };
   }
 
-  // Fase 0: auto-introduzione giornaliera (2 caratteri/giorno per JP e HE)
   ensureAllPhase0Daily();
-
   bindEvents();
   renderAll();
 
-  // Modale di configurazione automatica al primo avvio (zero hardcoding)
+  // Ricollega WanaKana appena lo script defer CDN termina il caricamento (se ancora in corso)
+  window.addEventListener('load', () => {
+    bindPhase2Inputs();
+  });
+
   if (!state.settings.onboarding_done && !state.settings.gemini_api_key && !state.settings.github_pat) {
     openSettingsModal();
   }
 
-  // Sync iniziale con GitHub Gist se configurato
   runStartupPull();
 }
 

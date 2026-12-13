@@ -1,5 +1,5 @@
-/* Polyglot6 Service Worker — Offline-First App Shell */
-const CACHE_NAME = 'polyglot6-shell-v1';
+/* Polyglot6 Service Worker — Fase 2 (Cache v2 con attivazione immediata) */
+const CACHE_NAME = 'polyglot6-shell-v2';
 
 const APP_SHELL = [
   './',
@@ -9,6 +9,8 @@ const APP_SHELL = [
   './srs.js',
   './api.js',
   './sync.js',
+  './input.js',
+  './speech.js',
   './manifest.json',
   './icon.svg'
 ];
@@ -33,13 +35,20 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Permette all'app di forzare l'attivazione immediata di una nuova versione SW
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
 
-  // Never intercept external API calls (Gemini / GitHub)
+  // Non intercettare mai le chiamate esterne API (Gemini / GitHub)
   if (
     url.hostname.includes('generativelanguage.googleapis.com') ||
     url.hostname.includes('api.github.com')
@@ -47,7 +56,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin App Shell: Cache-first with background refresh (stale-while-revalidate)
+  // Same-origin App Shell: stale-while-revalidate per disponibilità offline + aggiornamenti rapidi
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.match(request).then((cached) => {
@@ -67,14 +76,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // External fonts/assets: cache-first with network fallback, silently fail offline
-  if (url.hostname.includes('fonts.googleapis.com') || url.hostname.includes('fonts.gstatic.com')) {
+  // CDN asset leggeri (Google Fonts + WanaKana unpkg): cache-first con fallback silenzioso offline
+  if (
+    url.hostname.includes('fonts.googleapis.com') ||
+    url.hostname.includes('fonts.gstatic.com') ||
+    url.hostname === 'unpkg.com'
+  ) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
         return fetch(request)
           .then((response) => {
-            if (response && response.ok) {
+            if (response && (response.ok || response.type === 'opaque')) {
               const copy = response.clone();
               caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
             }

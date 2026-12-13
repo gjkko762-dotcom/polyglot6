@@ -16,6 +16,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;600;700&family=Noto+Sans+JP:wght@400;500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 
   <link rel="stylesheet" href="./styles.css" />
+  <script defer src="https://unpkg.com/wanakana"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -31,6 +32,11 @@
         </div>
 
         <div class="topbar-actions">
+          <div class="tts-rate-toggle" id="tts-rate-toggle" role="group" aria-label="Velocità audio pronuncia" title="Velocità riproduzione audio TTS">
+            <button type="button" class="rate-opt is-active" id="btn-rate-100" data-tts-rate="1" aria-pressed="true">1.0x</button>
+            <button type="button" class="rate-opt" id="btn-rate-075" data-tts-rate="0.75" aria-pressed="false">0.75x</button>
+          </div>
+
           <button type="button" id="btn-sync-status" class="sync-pill" title="Stato sincronizzazione GitHub Gist — clicca per sincronizzare">
             <span class="sync-dot" id="sync-dot" aria-hidden="true"></span>
             <span id="sync-label">Solo locale</span>
@@ -127,7 +133,7 @@
           </div>
           <div class="deep-tabs" role="tablist">
             <button type="button" class="chip-btn is-active" id="deep-tab-dialogue" data-deep-tab="dialogue" role="tab" aria-selected="true">Mini-dialogo AI</button>
-            <button type="button" class="chip-btn" id="deep-tab-speaking" data-deep-tab="speaking" role="tab" aria-selected="false">Speaking (Fase 2)</button>
+            <button type="button" class="chip-btn" id="deep-tab-speaking" data-deep-tab="speaking" role="tab" aria-selected="false">Speaking &amp; Pronuncia</button>
           </div>
         </div>
         <div class="panel-body" id="deep-body"></div>
