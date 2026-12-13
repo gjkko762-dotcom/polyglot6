@@ -31,11 +31,33 @@
           </div>
         </div>
 
+        <nav class="primary-nav" aria-label="Navigazione principale">
+          <button type="button" id="nav-view-studio" class="nav-tab is-active" data-view="studio" aria-current="page">Studio</button>
+          <button type="button" id="nav-view-stats" class="nav-tab" data-view="stats">Statistiche</button>
+        </nav>
+
         <div class="topbar-actions">
           <div class="tts-rate-toggle" id="tts-rate-toggle" role="group" aria-label="Velocità audio pronuncia" title="Velocità riproduzione audio TTS">
             <button type="button" class="rate-opt is-active" id="btn-rate-100" data-tts-rate="1" aria-pressed="true">1.0x</button>
             <button type="button" class="rate-opt" id="btn-rate-075" data-tts-rate="0.75" aria-pressed="false">0.75x</button>
           </div>
+
+          <button type="button" id="btn-theme-toggle" class="icon-btn" aria-label="Attiva tema scuro" title="Cambia tema chiaro / scuro">
+            <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+            <svg class="icon-sun is-hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="5"></circle>
+              <line x1="12" y1="1" x2="12" y2="3"></line>
+              <line x1="12" y1="21" x2="12" y2="23"></line>
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+              <line x1="1" y1="12" x2="3" y2="12"></line>
+              <line x1="21" y1="12" x2="23" y2="12"></line>
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+            </svg>
+          </button>
 
           <button type="button" id="btn-sync-status" class="sync-pill" title="Stato sincronizzazione GitHub Gist — clicca per sincronizzare">
             <span class="sync-dot" id="sync-dot" aria-hidden="true"></span>
@@ -54,6 +76,8 @@
 
     <!-- Main Content -->
     <main class="container">
+      <!-- Vista 1: Studio -->
+      <div id="view-studio" class="view-container">
       <!-- Calendario Rotazione Settimanale -->
       <nav class="week-strip-section" aria-label="Rotazione settimanale delle 6 lingue">
         <div class="week-strip" id="week-strip" role="tablist"></div>
@@ -138,7 +162,37 @@
         </div>
         <div class="panel-body" id="deep-body"></div>
       </section>
+      </div>
+
+      <!-- Vista 2: Statistiche di Studio -->
+      <div id="view-stats" class="view-container is-hidden" aria-live="polite"></div>
     </main>
+
+    <!-- Barra di navigazione inferiore ottimizzata per Mobile (touch >= 44px) -->
+    <nav class="mobile-bottom-nav" aria-label="Navigazione mobile">
+      <button type="button" id="mobile-nav-studio" class="mobile-nav-btn is-active" data-view="studio" aria-current="page">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+        </svg>
+        <span>Studio</span>
+      </button>
+      <button type="button" id="mobile-nav-stats" class="mobile-nav-btn" data-view="stats">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="20" x2="18" y2="10"></line>
+          <line x1="12" y1="20" x2="12" y2="4"></line>
+          <line x1="6" y1="20" x2="6" y2="14"></line>
+        </svg>
+        <span>Statistiche</span>
+      </button>
+      <button type="button" id="mobile-nav-settings" class="mobile-nav-btn" data-mobile-settings="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span>Impostazioni</span>
+      </button>
+    </nav>
   </div>
 
   <!-- Modale Impostazioni (Zero Hardcoding: solo localStorage) -->
@@ -202,13 +256,14 @@
           </fieldset>
 
           <fieldset class="settings-section">
-            <legend class="settings-legend">Backup Manuale &amp; Sync</legend>
+            <legend class="settings-legend">Backup JSON Locale &amp; Sync</legend>
             <div class="backup-actions">
-              <button type="button" class="btn-secondary" id="btn-manual-sync">Sincronizza ora</button>
-              <button type="button" class="btn-secondary" id="btn-export-json">Esporta JSON</button>
-              <label class="btn-secondary file-label" for="input-import-json">Importa JSON</label>
+              <button type="button" class="btn-secondary" id="btn-export-json">Esporta Backup JSON</button>
+              <label class="btn-secondary file-label" for="input-import-json">Importa Backup JSON</label>
               <input type="file" id="input-import-json" accept="application/json,.json" class="sr-only" />
+              <button type="button" class="btn-secondary" id="btn-manual-sync">Sincronizza ora</button>
             </div>
+            <small class="field-help" style="display:block;margin-top:8px;">Esporta <code>polyglot6_backup_YYYY-MM-DD.json</code> o ripristina un backup validato sincronizzandolo sul GitHub Gist.</small>
           </fieldset>
 
           <div class="modal-footer">

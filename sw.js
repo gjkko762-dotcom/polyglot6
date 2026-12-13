@@ -1,5 +1,5 @@
-/* Polyglot6 Service Worker — Fase 2 (Cache v2 con attivazione immediata) */
-const CACHE_NAME = 'polyglot6-shell-v2';
+/* Polyglot6 Service Worker — Fase 3 (Cache v3 con attivazione immediata) */
+const CACHE_NAME = 'polyglot6-shell-v3';
 
 const APP_SHELL = [
   './',
@@ -11,6 +11,7 @@ const APP_SHELL = [
   './sync.js',
   './input.js',
   './speech.js',
+  './stats.js',
   './manifest.json',
   './icon.svg'
 ];

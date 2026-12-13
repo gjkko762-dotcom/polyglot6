@@ -37,9 +37,7 @@ import {
   saveSettings,
   hasPendingSync,
   pullFromGist,
-  pushToGist,
-  exportDBToFile,
-  importDBFromFile
+  pushToGist
 } from './sync.js';
 
 import {
@@ -62,6 +60,25 @@ import {
   stopSpeechRecognition
 } from './speech.js';
 
+import {
+  recordDailyReview,
+  renderStatsViewHtml,
+  exportBackupJson,
+  importBackupJsonFile
+} from './stats.js';
+
+const THEME_STORAGE_KEY = 'polyglot6_theme_v1';
+
+function loadSavedTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // ignora errori storage
+  }
+  return 'light';
+}
+
 // ============================================================================
 // STATO GLOBALE APPLICAZIONE
 // ============================================================================
@@ -72,6 +89,8 @@ const state = {
   todayISO: getTodayISO(),
   realDayOfWeek: new Date().getDay(),
   selectedDayOfWeek: new Date().getDay(),
+  activeView: 'studio', // 'studio' | 'stats'
+  theme: loadSavedTheme(), // 'light' | 'dark'
   studyMode: 'standard', // 'lampo' | 'standard' | 'deep'
   deepTab: 'dialogue', // 'dialogue' | 'speaking'
   showFurigana: true, // Toggle globale Furigana (<ruby>) per lezioni e quiz
@@ -106,6 +125,7 @@ const state = {
 
 const dom = {
   ttsRateToggle: document.getElementById('tts-rate-toggle'),
+  themeToggleBtn: document.getElementById('btn-theme-toggle'),
   syncBtn: document.getElementById('btn-sync-status'),
   syncDot: document.getElementById('sync-dot'),
   syncLabel: document.getElementById('sync-label'),
@@ -122,6 +142,9 @@ const dom = {
   manualSyncBtn: document.getElementById('btn-manual-sync'),
   exportBtn: document.getElementById('btn-export-json'),
   importInput: document.getElementById('input-import-json'),
+
+  viewStudio: document.getElementById('view-studio'),
+  viewStats: document.getElementById('view-stats'),
 
   weekStrip: document.getElementById('week-strip'),
   heroLangDot: document.getElementById('hero-lang-dot'),
@@ -387,13 +410,73 @@ function getSelectedLangCode() {
   return getSelectedScheduleEntry().langCode;
 }
 
+function applyTheme(theme) {
+  const safeTheme = theme === 'dark' ? 'dark' : 'light';
+  state.theme = safeTheme;
+  document.documentElement.dataset.theme = safeTheme;
+
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, safeTheme);
+  } catch {
+    // ignora errori storage
+  }
+
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', safeTheme === 'dark' ? '#0F1115' : '#18181B');
+  }
+
+  if (dom.themeToggleBtn) {
+    const isDark = safeTheme === 'dark';
+    dom.themeToggleBtn.setAttribute('aria-label', isDark ? 'Attiva tema chiaro' : 'Attiva tema scuro');
+    dom.themeToggleBtn.querySelector('.icon-moon')?.classList.toggle('is-hidden', isDark);
+    dom.themeToggleBtn.querySelector('.icon-sun')?.classList.toggle('is-hidden', !isDark);
+  }
+
+  applyThemeAccent();
+}
+
 function applyThemeAccent() {
   const langCode = getSelectedLangCode();
   const theme = langCode ? LANGUAGES[langCode] : BUFFER_THEME;
   const root = document.documentElement;
   root.style.setProperty('--accent', theme.accent);
-  root.style.setProperty('--accent-soft', theme.accentSoft);
-  root.style.setProperty('--accent-ink', theme.accentInk);
+
+  if (state.theme === 'dark') {
+    root.style.setProperty('--accent-soft', `color-mix(in srgb, ${theme.accent} 22%, #171B22)`);
+    root.style.setProperty('--accent-ink', '#F4F5F7');
+  } else {
+    root.style.setProperty('--accent-soft', theme.accentSoft);
+    root.style.setProperty('--accent-ink', theme.accentInk);
+  }
+}
+
+function renderStatsPanel() {
+  if (!dom.viewStats) return;
+  dom.viewStats.innerHTML = renderStatsViewHtml(state.db, state.todayISO);
+}
+
+function setActiveView(viewName) {
+  const next = viewName === 'stats' ? 'stats' : 'studio';
+  if (state.activeView !== next) {
+    stopSpeechRecognition();
+    state.sttListeningKey = null;
+  }
+  state.activeView = next;
+
+  dom.viewStudio?.classList.toggle('is-hidden', next !== 'studio');
+  dom.viewStats?.classList.toggle('is-hidden', next !== 'stats');
+
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    const active = btn.dataset.view === next;
+    btn.classList.toggle('is-active', active);
+    if (active) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  });
+
+  if (next === 'stats') {
+    renderStatsPanel();
+  }
 }
 
 // ============================================================================
@@ -468,9 +551,10 @@ async function runPushSync(silentIfUnconfigured = true) {
     } else if (res.status === 'created') {
       state.settings = loadSettings();
       updateSyncIndicator('synced', 'Sincronizzato');
-      showToast(`Nuovo Gist privato creato (ID: ${res.gistId.slice(0, 8)}…)`, 'success');
+      showToast(`Sincronizzato su Gist (nuovo ID: ${res.gistId.slice(0, 8)}…)`, 'success');
     } else if (res.status === 'pushed') {
       updateSyncIndicator('synced', 'Sincronizzato');
+      showToast('Sincronizzato su Gist.', 'success');
     }
   } catch (err) {
     console.error('Sync push error:', err);
@@ -1242,7 +1326,7 @@ function renderActiveQuizStage() {
     if (!session.answered) {
       interactionHtml = `
         <button type="button" class="btn-primary" data-action="reveal-answer">
-          Mostra traduzione in italiano
+          Mostra traduzione in italiano <span class="kbd-hint">Spazio</span>
         </button>
       `;
     }
@@ -1329,28 +1413,31 @@ function renderActiveQuizStage() {
 
       <div class="rating-grid" aria-label="Valutazione SM-2">
         <button type="button" class="rate-btn rate-again" data-action="rate-card" data-quality="1">
-          <strong>Non ricordo</strong>
+          <strong>Non ricordo <span class="kbd-hint">1</span></strong>
           <span>${predictNextIntervalLabel(item, 1)}</span>
         </button>
         <button type="button" class="rate-btn rate-hard" data-action="rate-card" data-quality="3">
-          <strong>Difficile</strong>
+          <strong>Difficile <span class="kbd-hint">2</span></strong>
           <span>${predictNextIntervalLabel(item, 3)}</span>
         </button>
         <button type="button" class="rate-btn rate-good" data-action="rate-card" data-quality="4">
-          <strong>Bene</strong>
+          <strong>Bene <span class="kbd-hint">3</span></strong>
           <span>${predictNextIntervalLabel(item, 4)}</span>
         </button>
         <button type="button" class="rate-btn rate-easy" data-action="rate-card" data-quality="5">
-          <strong>Facile</strong>
+          <strong>Facile <span class="kbd-hint">4</span></strong>
           <span>${predictNextIntervalLabel(item, 5)}</span>
         </button>
       </div>
     `;
   }
 
+  const bannerSoft = state.theme === 'dark' ? `color-mix(in srgb, ${meta.accent} 22%, #171B22)` : meta.accentSoft;
+  const bannerInk = state.theme === 'dark' ? '#F4F5F7' : meta.accentInk;
+
   dom.quizBody.innerHTML = `
     <div class="quiz-stage">
-      <div class="quiz-lang-banner" style="--quiz-accent-soft:${meta.accentSoft};--quiz-accent-ink:${meta.accentInk};">
+      <div class="quiz-lang-banner" style="--quiz-accent-soft:${bannerSoft};--quiz-accent-ink:${bannerInk};">
         <span>Blocco ${session.groupIdx + 1}/${session.groups.length} · ${meta.name} (${meta.short})</span>
         <span>Carta ${session.itemIdx + 1}/${group.items.length}</span>
       </div>
@@ -1364,6 +1451,12 @@ function renderActiveQuizStage() {
         ${promptAreaHtml}
         ${interactionHtml}
         ${answerBlockHtml}
+
+        <div class="quiz-shortcuts-bar" aria-hidden="true">
+          <span><span class="kbd-hint">Spazio</span> / <span class="kbd-hint">Invio</span> Risposta</span>
+          <span><span class="kbd-hint">1</span>–<span class="kbd-hint">4</span> Voto SM-2</span>
+          <span><span class="kbd-hint">R</span> Ascolta</span>
+        </div>
       </div>
     </div>
   `;
@@ -1627,6 +1720,7 @@ async function handleGenerateTheory(force = false) {
     state.theoryLoading = false;
     state.theoryError = err.message || 'Errore sconosciuto durante la chiamata a Gemini API.';
     renderTheoryPanel();
+    showToast(`Errore API: ${state.theoryError}`, 'error');
   }
 }
 
@@ -1663,6 +1757,7 @@ async function handleGenerateDialogue() {
     state.dialogueLoading = false;
     state.dialogueError = err.message || 'Errore durante la generazione del mini-dialogo.';
     renderDeepPanel();
+    showToast(`Errore API: ${state.dialogueError}`, 'error');
   }
 }
 
@@ -1727,6 +1822,8 @@ function handleRateCurrentCard(quality) {
   const group = session.groups[session.groupIdx];
   const item = group.items[session.itemIdx];
   const result = reviewItem(state.db, group.langCode, item.id, quality, state.todayISO);
+  // Registra lo storico giornaliero in profile.daily_activity (retrocompatibile con Gist)
+  recordDailyReview(state.db, group.langCode, quality >= 3, state.todayISO);
 
   session.reviewedCount += 1;
   if (quality >= 3) session.correctCount += 1;
@@ -1749,6 +1846,7 @@ function handleRateCurrentCard(quality) {
     session.itemIdx = 0;
   } else {
     session.finished = true;
+    showToast(`Sessione completata (${session.reviewedCount} carte ripassate).`, 'success');
     runPushSync(true);
   }
 
@@ -1756,6 +1854,9 @@ function handleRateCurrentCard(quality) {
   renderHero();
   renderTheoryPanel();
   renderQuizPanel();
+  if (state.activeView === 'stats') {
+    renderStatsPanel();
+  }
 }
 
 // ============================================================================
@@ -1770,9 +1871,38 @@ function renderAll() {
   renderTheoryPanel();
   renderQuizPanel();
   renderDeepPanel();
+  if (state.activeView === 'stats') {
+    renderStatsPanel();
+  }
+}
+
+function isTypingTarget(el) {
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
 }
 
 function bindEvents() {
+  // Navigazione principale (Desktop + Mobile bottom nav)
+  document.addEventListener('click', (e) => {
+    const navBtn = e.target.closest('[data-view]');
+    if (navBtn) {
+      setActiveView(navBtn.dataset.view);
+      return;
+    }
+    if (e.target.closest('[data-mobile-settings]')) {
+      openSettingsModal();
+    }
+  });
+
+  // Toggle Tema Chiaro / Scuro
+  dom.themeToggleBtn?.addEventListener('click', () => {
+    const nextTheme = state.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(nextTheme);
+    renderQuizPanel();
+    showToast(nextTheme === 'dark' ? 'Tema scuro attivato.' : 'Tema chiaro attivato.');
+  });
+
   // Velocità TTS (1.0x / 0.75x)
   dom.ttsRateToggle?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-tts-rate]');
@@ -1875,7 +2005,6 @@ function bindEvents() {
 
     switch (action) {
       case 'speak': {
-        // Se si clicca Ascolta nella palestra JP, leggi il valore attuale dell'input se presente
         const jpInp = document.getElementById('jp-practice-input');
         const textToSpeak = el.closest('.script-practice-box') && jpInp && jpInp.value.trim()
           ? jpInp.value.trim()
@@ -1892,7 +2021,6 @@ function bindEvents() {
         break;
       case 'toggle-wanakana': {
         state.wanakanaEnabled = !state.wanakanaEnabled;
-        // Aggiorna binding in-place su tutti gli input JP attivi senza perdere il testo
         document.querySelectorAll('[data-wanakana-input]').forEach((inp) => {
           syncWanaKanaBinding(inp, state.wanakanaEnabled);
           if (inp.id === 'jp-practice-input') {
@@ -1961,7 +2089,6 @@ function bindEvents() {
       case 'toggle-tier2-aid':
         if (state.quizSession) {
           state.quizSession.showTier2Aid = !state.quizSession.showTier2Aid;
-          // Se siamo su JP e l'utente chiede di mostrare i Furigana, abilita anche showFurigana
           const activeLang = state.quizSession.groups[state.quizSession.groupIdx]?.langCode;
           if (activeLang === 'ja' && state.quizSession.showTier2Aid) {
             state.showFurigana = true;
@@ -2044,9 +2171,57 @@ function bindEvents() {
     if (e.target === dom.settingsModal) closeSettingsModal(true);
   });
 
+  // Tastiera globale: Escape per modale + Scorciatoie Desktop durante i Quiz (1-4, Spazio/Invio, R)
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !dom.settingsModal.classList.contains('is-hidden')) {
       closeSettingsModal(true);
+      return;
+    }
+
+    // Scorciatoie Quiz Desktop (disattive se modale aperta, vista Statistiche o focus dentro un input)
+    if (!dom.settingsModal.classList.contains('is-hidden')) return;
+    if (state.activeView !== 'studio' || !state.quizSession) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isTypingTarget(document.activeElement) || isTypingTarget(e.target)) return;
+
+    const session = state.quizSession;
+
+    if (session.finished) {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        state.quizSession = null;
+        renderQuizPanel();
+      }
+      return;
+    }
+
+    const group = session.groups[session.groupIdx];
+    const item = group?.items?.[session.itemIdx];
+    if (!item) return;
+
+    // R -> Riproduci audio TTS della carta corrente
+    if (e.key === 'r' || e.key === 'R') {
+      e.preventDefault();
+      const targetSpeech = (item.difficulty_tier || 1) === 4 ? (item.example_l2 || item.prompt_l2) : item.prompt_l2;
+      speakText(targetSpeech, group.langCode);
+      return;
+    }
+
+    // Spazio / Invio -> Mostra risposta / avanza
+    if (e.key === ' ' || e.key === 'Enter') {
+      if (!session.answered) {
+        e.preventDefault();
+        session.answered = true;
+        renderQuizPanel();
+      }
+      return;
+    }
+
+    // 1, 2, 3, 4 -> Voti SM-2 quando la risposta è visibile
+    if (session.answered && ['1', '2', '3', '4'].includes(e.key)) {
+      e.preventDefault();
+      const qualityMap = { '1': 1, '2': 3, '3': 4, '4': 5 };
+      handleRateCurrentCard(qualityMap[e.key]);
     }
   });
 
@@ -2099,22 +2274,24 @@ function bindEvents() {
     dom.inputGistId.value = loadSettings().github_gist_id || '';
   });
 
+  // Esporta Backup JSON (polyglot6_backup_YYYY-MM-DD.json)
   dom.exportBtn.addEventListener('click', () => {
-    exportDBToFile(state.db);
-    showToast('Esportazione polyglot6_db.json avviata.', 'success');
+    exportBackupJson(state.db, state.todayISO);
+    showToast(`Backup polyglot6_backup_${state.todayISO}.json esportato.`, 'success');
   });
 
+  // Importa Backup JSON con validazione rigorosa e sync su Gist
   dom.importInput.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      state.db = await importDBFromFile(file);
+      state.db = await importBackupJsonFile(file);
       ensureAllPhase0Daily();
       renderAll();
-      showToast('Database importato correttamente.', 'success');
+      showToast('Backup ripristinato con successo. Sincronizzazione su Gist…', 'success');
       runPushSync(true);
     } catch (err) {
-      showToast(err.message || 'Errore importazione JSON.', 'error');
+      showToast(err.message || 'Errore validazione Backup JSON.', 'error');
     } finally {
       e.target.value = '';
     }
@@ -2136,7 +2313,7 @@ function bindEvents() {
 }
 
 // ============================================================================
-// BOOTSTRAP PWA (CON AGGIORNAMENTO IMMEDIATO SERVICE WORKER V2)
+// BOOTSTRAP PWA (CON AGGIORNAMENTO IMMEDIATO SERVICE WORKER V3)
 // ============================================================================
 
 function registerServiceWorker() {
@@ -2174,6 +2351,7 @@ function registerServiceWorker() {
 }
 
 function init() {
+  applyTheme(state.theme);
   registerServiceWorker();
 
   refreshVoices();
@@ -2188,7 +2366,6 @@ function init() {
   bindEvents();
   renderAll();
 
-  // Ricollega WanaKana appena lo script defer CDN termina il caricamento (se ancora in corso)
   window.addEventListener('load', () => {
     bindPhase2Inputs();
   });
