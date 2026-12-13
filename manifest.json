@@ -1,0 +1,20 @@
+{
+  "name": "Polyglot6 — Studio Lingue SRS",
+  "short_name": "Polyglot6",
+  "description": "PWA leggera per studiare 6 lingue con rotazione settimanale, SRS locale SM-2, generazione adattiva Gemini e sync GitHub Gist.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F8F7F4",
+  "theme_color": "#18181B",
+  "lang": "it",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#18181B"/>
+      <stop offset="100%" stop-color="#27272A"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Six language color dots arranged in an orbital hexagram -->
+  <circle cx="256" cy="108" r="22" fill="#D97706"/>
+  <circle cx="384" cy="182" r="22" fill="#DC2626"/>
+  <circle cx="384" cy="330" r="22" fill="#EA580C"/>
+  <circle cx="256" cy="404" r="22" fill="#2563EB"/>
+  <circle cx="128" cy="330" r="22" fill="#0284C7"/>
+  <circle cx="128" cy="182" r="22" fill="#4F46E5"/>
+  <!-- Connecting subtle ring -->
+  <circle cx="256" cy="256" r="148" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="6"/>
+  <!-- Center monogram P6 -->
+  <text x="256" y="288" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="800" font-size="136" letter-spacing="-6" fill="#FFFFFF">P6</text>
+</svg>

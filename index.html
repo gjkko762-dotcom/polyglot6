@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Polyglot6 — Studio 6 Lingue con SRS Locale</title>
+  <meta name="description" content="Progressive Web App leggera per studiare 6 lingue con rotazione settimanale, algoritmo SRS SM-2 offline, generazione adattiva Gemini API e sync GitHub Gist." />
+  <meta name="theme-color" content="#18181B" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+
+  <!-- Tipografia leggibile con fallback di sistema immediato offline -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;600;700&family=Noto+Sans+JP:wght@400;500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand" aria-label="Polyglot6">
+          <img src="./icon.svg" alt="" class="brand-logo" width="32" height="32" />
+          <div class="brand-text">
+            <span class="brand-name">Polyglot6</span>
+            <span class="brand-tag">SRS · 6 Lingue</span>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button type="button" id="btn-sync-status" class="sync-pill" title="Stato sincronizzazione GitHub Gist — clicca per sincronizzare">
+            <span class="sync-dot" id="sync-dot" aria-hidden="true"></span>
+            <span id="sync-label">Solo locale</span>
+          </button>
+
+          <button type="button" id="btn-open-settings" class="icon-btn" aria-label="Impostazioni e chiavi API" title="Impostazioni">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="container">
+      <!-- Calendario Rotazione Settimanale -->
+      <nav class="week-strip-section" aria-label="Rotazione settimanale delle 6 lingue">
+        <div class="week-strip" id="week-strip" role="tablist"></div>
+      </nav>
+
+      <!-- Hero Lingua Selezionata + Selettore Modalità di Studio -->
+      <section class="day-header" id="day-header" aria-live="polite">
+        <div class="day-header-main">
+          <div class="day-eyebrow">
+            <span class="lang-dot" id="hero-lang-dot"></span>
+            <span id="hero-day-label">Lunedì</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span id="hero-level-label">Livello 0</span>
+          </div>
+          <h1 class="day-title" id="hero-title">Tedesco</h1>
+          <p class="day-focus" id="hero-focus"></p>
+
+          <!-- Indicatori Mastery-Gating & Fase 0 -->
+          <div class="hero-metrics" id="hero-metrics"></div>
+        </div>
+
+        <div class="mode-selector-wrap">
+          <span class="mode-selector-label">Modalità di studio</span>
+          <div class="mode-segmented" id="mode-segmented" role="radiogroup" aria-label="Durata sessione di studio">
+            <button type="button" class="mode-btn" id="mode-lampo" data-mode="lampo" role="radio" aria-checked="false">
+              <span class="mode-name">Lampo</span>
+              <span class="mode-time">5 min</span>
+            </button>
+            <button type="button" class="mode-btn is-active" id="mode-standard" data-mode="standard" role="radio" aria-checked="true">
+              <span class="mode-name">Standard</span>
+              <span class="mode-time">15 min</span>
+            </button>
+            <button type="button" class="mode-btn" id="mode-deep" data-mode="deep" role="radio" aria-checked="false">
+              <span class="mode-name">Deep</span>
+              <span class="mode-time">30 min</span>
+            </button>
+          </div>
+          <p class="mode-hint" id="mode-hint"></p>
+        </div>
+      </section>
+
+      <!-- Workspace Disaccoppiato: Teoria del Giorno | Quiz SRS Locale -->
+      <div class="workspace-grid">
+        <!-- Pannello 1: Teoria Atomica / Fase 0 / Buffer -->
+        <section class="panel panel-theory" id="panel-theory" aria-labelledby="theory-heading">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title" id="theory-heading">Teoria del giorno</h2>
+              <p class="panel-subtitle" id="theory-subtitle">1 regola + 5–7 vocaboli · Cache giornaliera</p>
+            </div>
+            <div class="panel-controls" id="theory-controls"></div>
+          </div>
+
+          <div class="panel-body" id="theory-body"></div>
+        </section>
+
+        <!-- Pannello 2: Quiz SRS Locale (100% Offline) -->
+        <section class="panel panel-quiz" id="panel-quiz" aria-labelledby="quiz-heading">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title" id="quiz-heading">Quiz SRS Locale</h2>
+              <p class="panel-subtitle" id="quiz-subtitle">SM-2 a 4 livelli · 100% offline · Raggruppato per lingua</p>
+            </div>
+            <div class="panel-controls" id="quiz-controls"></div>
+          </div>
+
+          <div class="panel-body" id="quiz-body"></div>
+        </section>
+      </div>
+
+      <!-- Blocco Extra Modalità Deep (30 min) -->
+      <section class="panel panel-deep is-hidden" id="panel-deep" aria-labelledby="deep-heading">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title" id="deep-heading">Blocco Extra — Modalità Deep (30 min)</h2>
+            <p class="panel-subtitle">Scegli un approfondimento contestuale oltre alla teoria e ai quiz SRS</p>
+          </div>
+          <div class="deep-tabs" role="tablist">
+            <button type="button" class="chip-btn is-active" id="deep-tab-dialogue" data-deep-tab="dialogue" role="tab" aria-selected="true">Mini-dialogo AI</button>
+            <button type="button" class="chip-btn" id="deep-tab-speaking" data-deep-tab="speaking" role="tab" aria-selected="false">Speaking (Fase 2)</button>
+          </div>
+        </div>
+        <div class="panel-body" id="deep-body"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modale Impostazioni (Zero Hardcoding: solo localStorage) -->
+  <div class="modal-backdrop is-hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" id="settings-title">Configurazione Polyglot6</h2>
+          <p class="modal-subtitle">Le chiavi vengono salvate esclusivamente nel <code>localStorage</code> di questo dispositivo.</p>
+        </div>
+        <button type="button" class="icon-btn" id="btn-close-settings" aria-label="Chiudi impostazioni">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <form id="settings-form" autocomplete="off">
+          <fieldset class="settings-section">
+            <legend class="settings-legend">Gemini API (Generazione Teoria)</legend>
+
+            <div class="field">
+              <label for="input-gemini-key">Gemini API Key (<code>gemini_api_key</code>)</label>
+              <div class="secret-input-wrap">
+                <input type="password" id="input-gemini-key" name="gemini_api_key" placeholder="AIza..." spellcheck="false" autocomplete="off" />
+                <button type="button" class="btn-ghost btn-sm toggle-secret" data-target="input-gemini-key">Mostra</button>
+              </div>
+              <small class="field-help">Necessaria solo per generare nuova teoria o mini-dialoghi. I quiz SRS funzionano sempre offline.</small>
+            </div>
+
+            <div class="field">
+              <label for="input-gemini-model">Modello Gemini (<code>gemini_model</code>)</label>
+              <input type="text" id="input-gemini-model" name="gemini_model" value="gemini-2.5-flash" placeholder="gemini-2.5-flash" spellcheck="false" />
+            </div>
+          </fieldset>
+
+          <fieldset class="settings-section">
+            <legend class="settings-legend">Sincronizzazione PC / Smartphone (GitHub Gist privato)</legend>
+
+            <div class="field">
+              <label for="input-github-pat">GitHub Personal Access Token (<code>github_pat</code>)</label>
+              <div class="secret-input-wrap">
+                <input type="password" id="input-github-pat" name="github_pat" placeholder="ghp_... (permesso 'gist')" spellcheck="false" autocomplete="off" />
+                <button type="button" class="btn-ghost btn-sm toggle-secret" data-target="input-github-pat">Mostra</button>
+              </div>
+              <small class="field-help">Token con solo scope <code>gist</code> per sincronizzare <code>polyglot6_db.json</code>.</small>
+            </div>
+
+            <div class="field">
+              <label for="input-gist-id">GitHub Gist ID (<code>github_gist_id</code> · opzionale)</label>
+              <input type="text" id="input-gist-id" name="github_gist_id" placeholder="Lascia vuoto per creare un nuovo Gist privato al 1° sync" spellcheck="false" />
+              <small class="field-help">Su un secondo dispositivo, incolla qui l’ID del Gist già creato per collegarlo.</small>
+            </div>
+          </fieldset>
+
+          <fieldset class="settings-section">
+            <legend class="settings-legend">Lingue Attive / In Pausa</legend>
+            <div class="lang-switches" id="settings-lang-switches"></div>
+          </fieldset>
+
+          <fieldset class="settings-section">
+            <legend class="settings-legend">Backup Manuale &amp; Sync</legend>
+            <div class="backup-actions">
+              <button type="button" class="btn-secondary" id="btn-manual-sync">Sincronizza ora</button>
+              <button type="button" class="btn-secondary" id="btn-export-json">Esporta JSON</button>
+              <label class="btn-secondary file-label" for="input-import-json">Importa JSON</label>
+              <input type="file" id="input-import-json" accept="application/json,.json" class="sr-only" />
+            </div>
+          </fieldset>
+
+          <div class="modal-footer">
+            <button type="button" class="btn-ghost" id="btn-skip-settings">Usa solo offline</button>
+            <button type="submit" class="btn-primary" id="btn-save-settings">Salva impostazioni</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
