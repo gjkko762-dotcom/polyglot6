@@ -166,6 +166,26 @@ function buildMinimalContextPayload(langCode, langState) {
   };
 }
 
+const PRIMARY_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_GEMINI_MODEL = 'gemini-3.8-flash';
+
+function resolvePrimaryModel(model) {
+  const trimmed = (model || '').trim();
+  if (!trimmed || trimmed === 'gemini-2.5-flash-lite' || trimmed === 'gemini-2.5-flash') {
+    return PRIMARY_GEMINI_MODEL;
+  }
+  return trimmed;
+}
+
+async function postGeminiModel({ apiKey, modelName, payload }) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+  return fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+}
+
 async function callGeminiStrictJSON({ apiKey, model, systemPrompt, userPrompt, schema }) {
   if (!apiKey || !apiKey.trim()) {
     throw new Error('Chiave Gemini API mancante. Configurala nelle Impostazioni.');
@@ -174,29 +194,32 @@ async function callGeminiStrictJSON({ apiKey, model, systemPrompt, userPrompt, s
     throw new Error('Sei offline: la generazione AI richiede connessione (i quiz SRS restano disponibili offline).');
   }
 
-  const safeModel = (model || 'gemini-2.5-flash').trim();
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      system_instruction: {
-        parts: [{ text: systemPrompt }]
-      },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: userPrompt }]
-        }
-      ],
-      generationConfig: {
-        temperature: 0.65,
-        responseMimeType: 'application/json',
-        responseSchema: schema
+  const payload = {
+    system_instruction: {
+      parts: [{ text: systemPrompt }]
+    },
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: userPrompt }]
       }
-    })
-  });
+    ],
+    generationConfig: {
+      temperature: 0.65,
+      responseMimeType: 'application/json',
+      responseSchema: schema
+    }
+  };
+
+  let activeModel = resolvePrimaryModel(model);
+  let response = await postGeminiModel({ apiKey, modelName: activeModel, payload });
+
+  // Fallback automatico su gemini-3.8-flash se gemini-3.5-flash-lite risponde 404 o 429
+  if (!response.ok && activeModel === PRIMARY_GEMINI_MODEL && (response.status === 404 || response.status === 429)) {
+    console.warn(`Gemini ${PRIMARY_GEMINI_MODEL} ha risposto HTTP ${response.status}: fallback automatico su ${FALLBACK_GEMINI_MODEL}.`);
+    activeModel = FALLBACK_GEMINI_MODEL;
+    response = await postGeminiModel({ apiKey, modelName: activeModel, payload });
+  }
 
   if (!response.ok) {
     let detail = `HTTP ${response.status}`;

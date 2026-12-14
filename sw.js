@@ -1,5 +1,5 @@
-/* Polyglot6 Service Worker — Fase 3 (Cache v3 con attivazione immediata) */
-const CACHE_NAME = 'polyglot6-shell-v3';
+/* Polyglot6 Service Worker — Cache v4 con attivazione immediata */
+const CACHE_NAME = 'polyglot6-shell-v4';
 
 const APP_SHELL = [
   './',
