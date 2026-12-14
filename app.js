@@ -30,7 +30,7 @@ import {
   checkProductionAnswer
 } from './srs.js';
 
-import { generateDailyTheory, generateDeepMiniDialogue } from './api.js';
+import { generateDailyTheory, generateDeepMiniDialogue, evaluateDeepAnswer } from './api.js';
 
 import {
   loadSettings,
@@ -698,7 +698,7 @@ function renderHero() {
   const hints = {
     lampo: 'Solo Quiz SRS prioritario (max 2 item/lingua attiva). Zero chiamate API.',
     standard: '1 modulo teoria atomica + Quiz SRS raggruppati + ascolto/pronuncia.',
-    deep: 'Standard + Mini-dialogo AI o sessione Speaking & Pronuncia.'
+    deep: 'Stessa teoria di Standard + esercizi di produzione attiva (IT → L2) e valutazione Gemini opzionale.'
   };
   dom.modeHint.textContent = hints[state.studyMode];
 }
@@ -1081,14 +1081,23 @@ function renderQuizPanel() {
 
   const totalDueCards = groups.reduce((acc, g) => acc + g.items.length, 0);
   const focusGroup = focusLang ? groups.find((g) => g.langCode === focusLang) : null;
+  const isDeep = state.studyMode === 'deep';
 
-  if (totalDueCards === 0) {
+  if (totalDueCards === 0 || (isDeep && focusLang && !focusGroup)) {
+    const emptyTitle = isDeep
+      ? 'Nessuna scadenza oggi per la modalità Deep'
+      : 'Tutti gli item SRS sono in pari';
+    const emptyDesc = isDeep
+      ? `Hai già completato le carte in scadenza oggi (${state.todayISO}). Puoi avviare subito una Pratica libera Deep (5 carte prioritarie in produzione attiva).`
+      : `Hai completato tutte le revisioni in scadenza per oggi (${state.todayISO}). Puoi generare una nuova lezione di teoria oppure fare un ripasso extra.`;
     dom.quizBody.innerHTML = `
       <div class="empty-state">
-        <h3>Tutti gli item SRS sono in pari</h3>
-        <p>Hai completato tutte le revisioni in scadenza per oggi (${state.todayISO}). Puoi generare una nuova lezione di teoria oppure fare un ripasso extra.</p>
+        <h3>${emptyTitle}</h3>
+        <p>${emptyDesc}</p>
         <div class="queue-actions">
-          <button type="button" class="btn-secondary" data-action="start-free-review">Ripasso libero (senza scadenza)</button>
+          ${isDeep
+            ? '<button type="button" class="btn-primary" id="btn-start-deep-free" data-action="start-deep-free">Avvia Pratica libera Deep (5 carte)</button>'
+            : '<button type="button" class="btn-secondary" data-action="start-free-review">Ripasso libero (senza scadenza)</button>'}
         </div>
       </div>
     `;
@@ -1098,21 +1107,25 @@ function renderQuizPanel() {
   dom.quizBody.innerHTML = `
     <div class="queue-overview">
       <p class="panel-subtitle" style="margin:0;">
-        Coda di oggi in modalità <strong>${state.studyMode.toUpperCase()}</strong>: gli item sono divisi in blocchi sequenziali per lingua (mai mescolati tra loro).
+        ${isDeep
+          ? 'Modalità <strong>DEEP</strong>: produzione attiva scritta (IT → L2) senza scelta multipla né aiuti automatici, con valutazione Gemini opzionale.'
+          : `Coda di oggi in modalità <strong>${state.studyMode.toUpperCase()}</strong>: gli item sono divisi in blocchi sequenziali per lingua (mai mescolati tra loro).`}
       </p>
 
       <div class="queue-lang-list">
         ${groups.map((g) => {
           const meta = LANGUAGES[g.langCode];
           const ls = state.db.languages[g.langCode];
-          const tiers = [...new Set(g.items.map((it) => `L${it.difficulty_tier || 1}`))].join(', ');
+          const tiers = isDeep
+            ? 'Produzione attiva'
+            : `Livelli: ${[...new Set(g.items.map((it) => `L${it.difficulty_tier || 1}`))].join(', ')}`;
           return `
             <div class="queue-lang-row">
               <div class="queue-lang-left">
                 <span class="lang-dot" style="background:${meta.accent}"></span>
                 <div>
                   <div class="queue-lang-name">${meta.name} (${meta.short})</div>
-                  <div class="queue-lang-meta">Mastery ${ls.profile.mastery_score}% · Livelli: ${tiers}</div>
+                  <div class="queue-lang-meta">Mastery ${ls.profile.mastery_score}% · ${tiers}</div>
                 </div>
               </div>
               <span class="queue-count">${g.items.length} ${g.items.length === 1 ? 'carta' : 'carte'}</span>
@@ -1123,7 +1136,7 @@ function renderQuizPanel() {
 
       <div class="queue-actions">
         <button type="button" class="btn-primary" id="btn-start-quiz-all" data-action="start-quiz" data-scope="all">
-          Inizia Quiz SRS (${totalDueCards} carte)
+          ${isDeep ? `Inizia Pratica Deep (${totalDueCards} carte)` : `Inizia Quiz SRS (${totalDueCards} carte)`}
         </button>
         ${focusGroup && groups.length > 1 ? `
           <button type="button" class="btn-secondary" id="btn-start-quiz-focus" data-action="start-quiz" data-scope="focus">
@@ -1144,7 +1157,7 @@ function renderActiveQuizStage() {
     const acc = session.reviewedCount > 0 ? Math.round((session.correctCount / session.reviewedCount) * 100) : 100;
     dom.quizBody.innerHTML = `
       <div class="empty-state">
-        <h3>Sessione Quiz completata</h3>
+        <h3>${session.isFreePractice ? 'Pratica libera Deep completata' : 'Sessione Quiz completata'}</h3>
         <p>Hai revisionato <strong>${session.reviewedCount}</strong> item con un’accuratezza del <strong>${acc}%</strong>. Le prossime scadenze SM-2 sono state salvate in locale.</p>
         ${session.unlockedPhase0Langs.length > 0 ? `
           <div class="metric-chip tone-success">
@@ -1153,6 +1166,7 @@ function renderActiveQuizStage() {
         ` : ''}
         <div class="queue-actions">
           <button type="button" class="btn-primary" data-action="close-quiz">Torna alla panoramica</button>
+          ${session.isDeepMode ? '<button type="button" class="btn-secondary" data-action="start-deep-free">Nuova Pratica libera Deep</button>' : ''}
         </div>
       </div>
     `;
@@ -1166,25 +1180,38 @@ function renderActiveQuizStage() {
   const langState = state.db.languages[langCode];
   const tier = item.difficulty_tier || 1;
   const tierMeta = TIER_INFO[tier] || TIER_INFO[1];
-  const allowStt = state.studyMode === 'standard' || state.studyMode === 'deep';
+  const isDeepQuiz = Boolean(session.isDeepMode || state.studyMode === 'deep');
+  const allowStt = isDeepQuiz || state.studyMode === 'standard';
   const cardSttKey = `quiz_${langCode}_${item.id}`;
 
   // Regole aiuti visivi:
-  // Per JP, il toggle globale state.showFurigana controlla Furigana sia nelle lezioni che nei quiz.
-  // Per HE, Tier 1 usa Niqqud ON, Tier 2 su toggle, Tier 3-4 OFF.
-  const showVisualAids =
-    langCode === 'ja'
+  // In modalità Deep, Furigana (JP) e Niqqud (HE) sono DISATTIVATI di default, attivabili solo con toggle manuale.
+  const showVisualAids = isDeepQuiz
+    ? (langCode === 'ja' ? Boolean(session.showDeepFurigana) : langCode === 'he' ? Boolean(session.showDeepNiqqud) : false)
+    : langCode === 'ja'
       ? tier <= 2 && state.showFurigana && (tier === 1 || Boolean(session.showTier2Aid))
       : tier === 1
         ? true
         : tier === 2
           ? Boolean(session.showTier2Aid)
           : false;
-  const canToggleAids = tier === 2 && (langCode === 'ja' || langCode === 'he');
+  const canToggleAids = !isDeepQuiz && tier === 2 && (langCode === 'ja' || langCode === 'he');
   const aidLabel = langCode === 'ja' ? 'Furigana' : 'Niqqud';
 
   const quizHeaderControls = [];
-  if (langCode === 'ja') {
+  if (isDeepQuiz && langCode === 'ja') {
+    quizHeaderControls.push(`
+      <button type="button" id="btn-deep-furigana" class="chip-btn ${session.showDeepFurigana ? 'is-active' : ''}" data-action="toggle-deep-furigana" title="Attiva manualmente i Furigana in Deep">
+        Furigana: ${session.showDeepFurigana ? 'ON' : 'OFF'}
+      </button>
+    `);
+  } else if (isDeepQuiz && langCode === 'he') {
+    quizHeaderControls.push(`
+      <button type="button" id="btn-deep-niqqud" class="chip-btn ${session.showDeepNiqqud ? 'is-active' : ''}" data-action="toggle-deep-niqqud" title="Attiva manualmente i Niqqud in Deep">
+        Niqqud: ${session.showDeepNiqqud ? 'ON' : 'OFF'}
+      </button>
+    `);
+  } else if (langCode === 'ja') {
     quizHeaderControls.push(`
       <button type="button" class="chip-btn ${state.showFurigana ? 'is-active' : ''}" data-action="toggle-furigana" title="Toggle globale Furigana">
         Furigana: ${state.showFurigana ? 'ON' : 'OFF'}
@@ -1203,10 +1230,11 @@ function renderActiveQuizStage() {
   let promptAreaHtml = '';
   let interactionHtml = '';
 
-  const buildProductionInputHtml = (formAction, placeholderText, submitLabel) => {
+  const buildProductionInputHtml = (formAction, placeholderText, submitLabel, includeGeminiEval = false) => {
     const isJa = langCode === 'ja';
     const isHe = langCode === 'he';
     const draftVal = escapeHtml(session.prodDraft || '');
+    const hasDraft = Boolean((session.prodDraft || '').trim());
 
     const inlineToolBtn = isJa
       ? `
@@ -1255,14 +1283,56 @@ function renderActiveQuizStage() {
         ${isHe && state.heKeyboardOpen ? renderHebrewKeyboardHtml('quiz-prod-input') : ''}
         <div class="queue-actions">
           <button type="submit" class="btn-primary">${escapeHtml(submitLabel)}</button>
+          ${includeGeminiEval ? `
+            <button
+              type="button"
+              id="btn-evaluate-gemini"
+              class="btn-secondary"
+              data-action="evaluate-gemini"
+              ${(!hasDraft || session.geminiEvalLoading) ? 'disabled' : ''}
+            >
+              ${session.geminiEvalLoading ? '<span class="spinner"></span> Valutazione…' : 'Valuta con Gemini'}
+            </button>
+          ` : ''}
           ${formAction === 'submit-production' ? '<button type="button" class="btn-ghost" data-action="reveal-answer">Mostra soluzione</button>' : ''}
         </div>
       </form>
     `;
   };
 
-  if (tier === 1) {
-    // LIVELLO 1: Scelta Multipla
+  if (isDeepQuiz) {
+    // MODALITÀ DEEP: SEMPRE PRODUZIONE ATTIVA SCRITTA (ZERO SCELTA MULTIPLA, ZERO AIUTI AUTOMATICI)
+    const isGrammarCard = item.type === 'grammar' || tier === 4;
+    const combo = isGrammarCard ? buildTier4Combination(langState, item) : null;
+    const promptInstruction = isGrammarCard
+      ? `Produzione attiva Deep — Scrivi una frase completa in ${meta.name} applicando questa regola:`
+      : `Produzione attiva Deep (IT → ${meta.name}) — Traduci o scrivi una frase completa:`;
+
+    promptAreaHtml = `
+      <div class="quiz-prompt-box">
+        <span class="quiz-prompt-hint">${escapeHtml(promptInstruction)}</span>
+        <div class="quiz-prompt-main">${escapeHtml(item.prompt_it)}</div>
+        ${combo?.vocabItem && combo.vocabItem.id !== item.id
+          ? `<div class="quiz-prompt-hint">Integra anche: <strong>${escapeHtml(combo.vocabItem.prompt_it)}</strong></div>`
+          : ''}
+        <div class="speech-actions" style="justify-content:center;margin-top:6px;">
+          ${renderMicButtonHtml(item.prompt_l2, langCode, cardSttKey, !state.sttSupported)}
+          ${session.answered ? renderTtsButtonHtml(item.prompt_l2, langCode) : ''}
+        </div>
+        ${renderSpeechFeedbackHtml(cardSttKey, langCode)}
+      </div>
+    `;
+
+    if (!session.answered) {
+      const ph = langCode === 'ja' && state.wanakanaEnabled
+        ? 'Digita in romaji → kana (o frase completa)…'
+        : langCode === 'he'
+          ? 'כתוב בעברית (parola o frase completa)…'
+          : `Scrivi la traduzione o una frase completa in ${meta.name}…`;
+      interactionHtml = buildProductionInputHtml('submit-production', ph, 'Verifica risposta', true);
+    }
+  } else if (tier === 1) {
+    // LIVELLO 1 (Standard/Lampo): Scelta Multipla
     if (!session.currentOptions) {
       session.currentOptions = buildMultipleChoiceOptions(langState, item, langCode);
     }
@@ -1349,7 +1419,7 @@ function renderActiveQuizStage() {
       const ph = langCode === 'ja' && state.wanakanaEnabled
         ? 'Digita in romaji → kana automatico…'
         : `Scrivi in ${meta.name}…`;
-      interactionHtml = buildProductionInputHtml('submit-production', ph, 'Verifica risposta');
+      interactionHtml = buildProductionInputHtml('submit-production', ph, 'Verifica risposta', false);
     }
   } else {
     // LIVELLO 4: Frase combinata (vecchia regola + nuovo lessico)
@@ -1373,7 +1443,8 @@ function renderActiveQuizStage() {
       interactionHtml = buildProductionInputHtml(
         'submit-tier4',
         `Scrivi la tua frase combinata in ${meta.name}…`,
-        'Confronta e autovaluta'
+        'Confronta e autovaluta',
+        false
       );
     }
   }
@@ -1384,13 +1455,42 @@ function renderActiveQuizStage() {
       ? `<div class="metric-chip tone-${session.prodFeedback.tone}">${escapeHtml(session.prodFeedback.text)}</div>`
       : '';
 
-    const revealAids = langCode === 'ja' ? state.showFurigana : true;
+    const revealAids = isDeepQuiz
+      ? showVisualAids
+      : langCode === 'ja'
+        ? state.showFurigana
+        : true;
+
+    const geminiEvalHtml = session.geminiEval
+      ? `
+        <div class="gemini-eval-box tone-${session.geminiEval.is_correct ? 'success' : 'warning'}" role="status">
+          <div class="gemini-eval-head">
+            <span>Feedback Gemini · ${escapeHtml(session.geminiEval.verdict || (session.geminiEval.is_correct ? 'Corretto' : 'Da migliorare'))}</span>
+          </div>
+          <p class="gemini-eval-text">${escapeHtml(session.geminiEval.feedback || '')}</p>
+          ${session.geminiEval.corrected_l2 ? `
+            <div class="gemini-eval-corrected">
+              <strong>Forma naturale:</strong> ${renderTargetTextHtml(session.geminiEval.corrected_l2, session.geminiEval.corrected_l2, langCode, revealAids)}
+            </div>
+          ` : ''}
+        </div>
+      `
+      : (isDeepQuiz && (session.prodDraft || '').trim())
+        ? `
+          <div style="margin-top:4px;">
+            <button type="button" id="btn-evaluate-gemini" class="btn-secondary btn-sm" data-action="evaluate-gemini" ${session.geminiEvalLoading ? 'disabled' : ''}>
+              ${session.geminiEvalLoading ? '<span class="spinner"></span> Valutazione Gemini…' : 'Valuta con Gemini'}
+            </button>
+          </div>
+        `
+        : '';
 
     answerBlockHtml = `
       <div class="answer-reveal">
         ${feedbackBanner}
+        ${geminiEvalHtml}
         <div class="answer-main">
-          ${tier >= 3
+          ${(isDeepQuiz || tier >= 3)
             ? renderTargetTextHtml(item.prompt_l2_annotated || item.prompt_l2, item.prompt_l2, langCode, revealAids)
             : escapeHtml(item.prompt_it)}
         </div>
@@ -1434,6 +1534,9 @@ function renderActiveQuizStage() {
 
   const bannerSoft = state.theme === 'dark' ? `color-mix(in srgb, ${meta.accent} 22%, #171B22)` : meta.accentSoft;
   const bannerInk = state.theme === 'dark' ? '#F4F5F7' : meta.accentInk;
+  const modePillLabel = isDeepQuiz
+    ? (session.isFreePractice ? 'Deep · Pratica libera' : 'Deep · Produzione attiva')
+    : `Livello ${tier} · ${tierMeta.modeLabel}`;
 
   dom.quizBody.innerHTML = `
     <div class="quiz-stage">
@@ -1445,7 +1548,7 @@ function renderActiveQuizStage() {
       <div class="quiz-card">
         <div class="quiz-card-top">
           <span class="tier-badge">${escapeHtml(typeLabels[item.type] || 'Item SRS')}</span>
-          <span class="tier-badge">Livello ${tier} · ${escapeHtml(tierMeta.modeLabel)}</span>
+          <span class="tier-badge ${isDeepQuiz ? 'tier-badge-deep' : ''}">${escapeHtml(modePillLabel)}</span>
         </div>
 
         ${promptAreaHtml}
@@ -1463,7 +1566,7 @@ function renderActiveQuizStage() {
 
   bindPhase2Inputs();
 
-  if (!session.answered && tier >= 3 && !(langCode === 'he' && state.heKeyboardOpen)) {
+  if (!session.answered && (isDeepQuiz || tier >= 3) && !(langCode === 'he' && state.heKeyboardOpen)) {
     const inp = document.getElementById('quiz-prod-input');
     if (inp) inp.focus({ preventScroll: true });
   }
@@ -1761,12 +1864,132 @@ async function handleGenerateDialogue() {
   }
 }
 
+function pickDeepFreePracticeCards(langState, count = 5) {
+  const items = [...(langState?.items || [])];
+  if (items.length === 0) return [];
+  // Priorità alle carte con accuratezza più bassa o intervallo SM-2 più breve + variazione casuale
+  const scored = items.map((it) => {
+    const total = Number(it.total_count) || 0;
+    const correct = Number(it.correct_count) || 0;
+    const acc = total > 0 ? correct / total : 0.65;
+    const interval = Number(it.interval) || 0;
+    const score = acc * 100 + Math.min(interval, 60) * 1.5 + Math.random() * 18;
+    return { item: it, score };
+  });
+  scored.sort((a, b) => a.score - b.score);
+  return scored.slice(0, count).map((entry) => entry.item);
+}
+
+function startDeepFreePractice(showEmptyToast = true) {
+  stopSpeechRecognition();
+  state.sttListeningKey = null;
+
+  const slot = getSelectedScheduleEntry();
+  const focusLang = slot.langCode;
+
+  let groups = [];
+  if (focusLang) {
+    const ls = state.db.languages[focusLang];
+    const picked = ls?.profile?.active ? pickDeepFreePracticeCards(ls, 5) : [];
+    if (picked.length > 0) {
+      groups = [{ langCode: focusLang, items: picked }];
+    }
+  } else {
+    // Domenica Buffer: pesca fino a 5 carte prioritarie dalle lingue attive
+    for (const code of LANGUAGE_ORDER) {
+      const ls = state.db.languages[code];
+      if (!ls?.profile?.active) continue;
+      const picked = pickDeepFreePracticeCards(ls, 2);
+      if (picked.length > 0) groups.push({ langCode: code, items: picked });
+    }
+  }
+
+  if (groups.length === 0) {
+    showToast('Genera prima la teoria o aggiungi carte per questa lingua', 'error');
+    return false;
+  }
+
+  state.quizSession = {
+    groups,
+    groupIdx: 0,
+    itemIdx: 0,
+    answered: false,
+    selectedOption: null,
+    currentOptions: null,
+    prodDraft: '',
+    prodFeedback: null,
+    showTier2Aid: false,
+    isDeepMode: true,
+    isFreePractice: true,
+    showDeepFurigana: false,
+    showDeepNiqqud: false,
+    geminiEval: null,
+    geminiEvalLoading: false,
+    reviewedCount: 0,
+    correctCount: 0,
+    unlockedPhase0Langs: [],
+    finished: false
+  };
+
+  if (showEmptyToast) {
+    showToast('Nessuna scadenza oggi: avvio pratica libera Deep');
+  }
+  renderQuizPanel();
+  return true;
+}
+
+async function handleEvaluateWithGemini() {
+  const session = state.quizSession;
+  if (!session || session.finished || session.geminiEvalLoading) return;
+
+  const inputEl = document.getElementById('quiz-prod-input');
+  if (inputEl) {
+    session.prodDraft = inputEl.value;
+  }
+  const userAnswer = (session.prodDraft || '').trim();
+  if (!userAnswer) {
+    showToast('Scrivi prima una risposta nella lingua target.', 'error');
+    return;
+  }
+
+  state.settings = loadSettings();
+  if (!state.settings.gemini_api_key) {
+    showToast('Configura prima la Gemini API Key nelle Impostazioni.', 'error');
+    openSettingsModal();
+    return;
+  }
+
+  const group = session.groups[session.groupIdx];
+  const item = group.items[session.itemIdx];
+
+  session.geminiEvalLoading = true;
+  renderQuizPanel();
+
+  try {
+    const evalRes = await evaluateDeepAnswer({
+      langCode: group.langCode,
+      item,
+      userAnswer,
+      settings: state.settings
+    });
+    session.geminiEval = evalRes;
+    session.answered = true;
+    session.geminiEvalLoading = false;
+    renderQuizPanel();
+  } catch (err) {
+    session.geminiEvalLoading = false;
+    renderQuizPanel();
+    showToast(`Errore API: ${err.message || 'Valutazione Gemini non riuscita.'}`, 'error');
+  }
+}
+
 function startQuizSession(scope = 'all', freeReview = false) {
   stopSpeechRecognition();
   state.sttListeningKey = null;
 
   const slot = getSelectedScheduleEntry();
   const focusLang = slot.langCode;
+  const isDeep = state.studyMode === 'deep';
 
   let groups;
   if (freeReview) {
@@ -1789,7 +2012,11 @@ function startQuizSession(scope = 'all', freeReview = false) {
   }
 
   if (groups.length === 0) {
-    showToast('Nessun item disponibile per il quiz.');
+    if (isDeep) {
+      startDeepFreePractice(true);
+    } else {
+      showToast('Genera prima la teoria o aggiungi carte per questa lingua', 'error');
+    }
     return;
   }
 
@@ -1803,6 +2030,12 @@ function startQuizSession(scope = 'all', freeReview = false) {
     prodDraft: '',
     prodFeedback: null,
     showTier2Aid: false,
+    isDeepMode: isDeep,
+    isFreePractice: Boolean(freeReview),
+    showDeepFurigana: false,
+    showDeepNiqqud: false,
+    geminiEval: null,
+    geminiEvalLoading: false,
     reviewedCount: 0,
     correctCount: 0,
     unlockedPhase0Langs: [],
@@ -1838,6 +2071,10 @@ function handleRateCurrentCard(quality) {
   session.prodDraft = '';
   session.prodFeedback = null;
   session.showTier2Aid = false;
+  session.showDeepFurigana = false;
+  session.showDeepNiqqud = false;
+  session.geminiEval = null;
+  session.geminiEvalLoading = false;
 
   if (session.itemIdx + 1 < group.items.length) {
     session.itemIdx += 1;
@@ -1931,8 +2168,41 @@ function bindEvents() {
     if (!btn) return;
     stopSpeechRecognition();
     state.sttListeningKey = null;
-    state.studyMode = btn.dataset.mode;
+    const nextMode = btn.dataset.mode;
+    state.studyMode = nextMode;
+
+    if (state.quizSession && !state.quizSession.finished) {
+      state.quizSession.isDeepMode = nextMode === 'deep';
+      state.quizSession.showDeepFurigana = false;
+      state.quizSession.showDeepNiqqud = false;
+      renderAll();
+      return;
+    }
+
     renderAll();
+
+    // Sblocco avvio modalità Deep a coda SM-2 vuota
+    if (nextMode === 'deep') {
+      const slot = getSelectedScheduleEntry();
+      const focusLang = slot.langCode;
+      if (focusLang) {
+        const ls = state.db.languages[focusLang];
+        if (!ls?.profile?.active) return;
+        const dueCount = getDueItemsForLang(ls, state.todayISO).length;
+        if (dueCount === 0) {
+          startDeepFreePractice(true);
+        }
+      } else {
+        const groups = buildQuizGroups(state.db, 'deep', {
+          focusLang: null,
+          isSundayBuffer: true,
+          todayStr: state.todayISO
+        });
+        if (groups.length === 0) {
+          startDeepFreePractice(true);
+        }
+      }
+    }
   });
 
   // Deep mode tabs & actions
@@ -1966,14 +2236,20 @@ function bindEvents() {
     }
   });
 
-  // Mantieni sincronizzate le bozze di testo digitate (JP / HE / Quiz)
+  // Mantieni sincronizzate le bozze di testo digitate (JP / HE / Quiz) + abilita "Valuta con Gemini"
   document.addEventListener('input', (e) => {
     const input = e.target;
     if (!input?.dataset?.draftKey) return;
     const key = input.dataset.draftKey;
     if (key === 'jpPracticeDraft') state.jpPracticeDraft = input.value;
     else if (key === 'hePracticeDraft') state.hePracticeDraft = input.value;
-    else if (key === 'quizProdDraft' && state.quizSession) state.quizSession.prodDraft = input.value;
+    else if (key === 'quizProdDraft' && state.quizSession) {
+      state.quizSession.prodDraft = input.value;
+      const evalBtn = document.getElementById('btn-evaluate-gemini');
+      if (evalBtn && !state.quizSession.geminiEvalLoading) {
+        evalBtn.disabled = !input.value.trim();
+      }
+    }
   });
 
   // Tastiera virtuale ebraica: previeni blur su mousedown per mantenere cursore RTL stabile
@@ -2046,6 +2322,18 @@ function bindEvents() {
         renderQuizPanel();
         renderDeepPanel();
         break;
+      case 'toggle-deep-furigana':
+        if (state.quizSession) {
+          state.quizSession.showDeepFurigana = !state.quizSession.showDeepFurigana;
+          renderQuizPanel();
+        }
+        break;
+      case 'toggle-deep-niqqud':
+        if (state.quizSession) {
+          state.quizSession.showDeepNiqqud = !state.quizSession.showDeepNiqqud;
+          renderQuizPanel();
+        }
+        break;
       case 'toggle-niqqud':
         state.showNiqqud = !state.showNiqqud;
         renderTheoryPanel();
@@ -2079,6 +2367,12 @@ function bindEvents() {
         break;
       case 'start-free-review':
         startQuizSession('all', true);
+        break;
+      case 'start-deep-free':
+        startDeepFreePractice(true);
+        break;
+      case 'evaluate-gemini':
+        handleEvaluateWithGemini();
         break;
       case 'close-quiz':
         stopSpeechRecognition();
@@ -2137,6 +2431,7 @@ function bindEvents() {
     const item = group.items[session.itemIdx];
     const input = form.querySelector('#quiz-prod-input');
     const userVal = input ? input.value.trim() : '';
+    session.prodDraft = userVal;
 
     if (form.dataset.action === 'submit-production') {
       const check = checkProductionAnswer(userVal, item.prompt_l2, group.langCode);
@@ -2144,6 +2439,11 @@ function bindEvents() {
         session.prodFeedback = { tone: 'success', text: `Ottimo! Corrispondenza ${Math.round(check.closeness * 100)}%.` };
       } else if (check.almost) {
         session.prodFeedback = { tone: 'warning', text: 'Quasi esatto! Confronta i dettagli ortografici sotto.' };
+      } else if (session.isDeepMode && userVal && (item.type === 'grammar' || userVal.split(/\s+/).length >= 3)) {
+        session.prodFeedback = {
+          tone: 'accent',
+          text: `Tua frase: "${userVal}" — confronta sotto o clicca "Valuta con Gemini".`
+        };
       } else {
         session.prodFeedback = { tone: 'danger', text: 'Confronta la tua risposta con la forma corretta.' };
       }

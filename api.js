@@ -332,3 +332,53 @@ export async function generateDeepMiniDialogue({ langCode, langState, todayTopic
     schema: DIALOGUE_RESPONSE_SCHEMA
   });
 }
+
+const EVALUATION_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    is_correct: { type: 'BOOLEAN' },
+    verdict: { type: 'STRING' },
+    feedback: { type: 'STRING' },
+    corrected_l2: { type: 'STRING' }
+  },
+  required: ['is_correct', 'verdict', 'feedback', 'corrected_l2']
+};
+
+/**
+ * Modalità Deep — Valutazione opzionale con Gemini di una risposta di produzione attiva.
+ * Riutilizza callGeminiStrictJSON (gemini-3.5-flash-lite + fallback gemini-3.8-flash + retry 503).
+ */
+export async function evaluateDeepAnswer({ langCode, item, userAnswer, settings }) {
+  const meta = LANGUAGES[langCode];
+  if (!meta) throw new Error(`Lingua non supportata: ${langCode}`);
+  if (!userAnswer || !userAnswer.trim()) {
+    throw new Error('Scrivi prima una risposta da far valutare.');
+  }
+
+  const context = {
+    lingua: `${meta.name} (${meta.short})`,
+    tipo_carta: item.type || 'vocab',
+    target_l2: item.prompt_l2,
+    significato_it: item.prompt_it,
+    contesto_esempio: item.example_l2 || '',
+    risposta_utente: userAnswer.trim()
+  };
+
+  const systemPrompt = [
+    'Sei un correttore linguistico sintetico per uno studente madrelingua italiano.',
+    'Valuta la risposta scritta in L2 confrontandola con target_l2 e significato_it (accetta anche frasi complete corrette che usano la parola o la regola richiesta).',
+    'Imposta verdict su "Corretto", "Quasi corretto" o "Errato".',
+    'Scrivi feedback in italiano in MASSIMO 2 righe brevi (spiega subito l’eventuale errore grammaticale/ortografico o conferma la bontà della frase).',
+    'In corrected_l2 inserisci la versione naturale/corretta in L2.'
+  ].join('\n');
+
+  const userPrompt = `Valuta questa risposta di produzione attiva:\n${JSON.stringify(context, null, 2)}`;
+
+  return callGeminiStrictJSON({
+    apiKey: settings.gemini_api_key,
+    model: settings.gemini_model,
+    systemPrompt,
+    userPrompt,
+    schema: EVALUATION_RESPONSE_SCHEMA
+  });
+}

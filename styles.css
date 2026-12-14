@@ -1889,6 +1889,52 @@ button {
   flex-wrap: wrap;
 }
 
+.tier-badge-deep {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+
+.gemini-eval-box {
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+}
+
+.gemini-eval-box.tone-success {
+  border-color: rgba(21, 128, 61, 0.35);
+  background: var(--ok-soft);
+}
+
+.gemini-eval-box.tone-warning {
+  border-color: rgba(180, 83, 9, 0.35);
+  background: var(--warn-soft);
+}
+
+.gemini-eval-head {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.gemini-eval-text {
+  margin: 0;
+  color: var(--ink);
+  line-height: 1.45;
+}
+
+.gemini-eval-corrected {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
 /* ==========================================================================
    Phase 3: High-Contrast Dark Theme, Primary/Mobile Nav, Stats & Heatmap
    ========================================================================== */
