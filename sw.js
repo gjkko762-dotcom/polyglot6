@@ -1,5 +1,5 @@
-/* Polyglot6 Service Worker — Cache v4 con attivazione immediata */
-const CACHE_NAME = 'polyglot6-shell-v4';
+/* Polyglot6 Service Worker — Cache v5 con attivazione immediata */
+const CACHE_NAME = 'polyglot6-shell-v5';
 
 const APP_SHELL = [
   './',

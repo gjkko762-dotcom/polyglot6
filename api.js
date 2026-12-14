@@ -168,6 +168,12 @@ function buildMinimalContextPayload(langCode, langState) {
 
 const PRIMARY_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const FALLBACK_GEMINI_MODEL = 'gemini-3.8-flash';
+const FALLBACK_STATUSES = new Set([404, 429, 503]);
+const RETRY_503_DELAY_MS = 2000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function resolvePrimaryModel(model) {
   const trimmed = (model || '').trim();
@@ -213,12 +219,20 @@ async function callGeminiStrictJSON({ apiKey, model, systemPrompt, userPrompt, s
 
   let activeModel = resolvePrimaryModel(model);
   let response = await postGeminiModel({ apiKey, modelName: activeModel, payload });
+  const primaryStatus = response.status;
 
-  // Fallback automatico su gemini-3.8-flash se gemini-3.5-flash-lite risponde 404 o 429
-  if (!response.ok && activeModel === PRIMARY_GEMINI_MODEL && (response.status === 404 || response.status === 429)) {
-    console.warn(`Gemini ${PRIMARY_GEMINI_MODEL} ha risposto HTTP ${response.status}: fallback automatico su ${FALLBACK_GEMINI_MODEL}.`);
+  // Fallback automatico su gemini-3.8-flash se gemini-3.5-flash-lite risponde 404, 429 o 503
+  if (!response.ok && activeModel === PRIMARY_GEMINI_MODEL && FALLBACK_STATUSES.has(primaryStatus)) {
+    console.warn(`Gemini ${PRIMARY_GEMINI_MODEL} ha risposto HTTP ${primaryStatus}: fallback automatico su ${FALLBACK_GEMINI_MODEL}.`);
     activeModel = FALLBACK_GEMINI_MODEL;
     response = await postGeminiModel({ apiKey, modelName: activeModel, payload });
+
+    // Se entrambi i modelli restituiscono 503, esegue 1 retry automatico dopo 2 secondi
+    if (primaryStatus === 503 && !response.ok && response.status === 503) {
+      console.warn(`Entrambi i modelli Gemini hanno risposto HTTP 503: nuovo tentativo tra ${RETRY_503_DELAY_MS / 1000}s.`);
+      await sleep(RETRY_503_DELAY_MS);
+      response = await postGeminiModel({ apiKey, modelName: activeModel, payload });
+    }
   }
 
   if (!response.ok) {
